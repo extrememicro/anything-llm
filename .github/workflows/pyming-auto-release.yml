@@ -1,0 +1,227 @@
+name: Release verified upstream merge
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [pyming]
+
+permissions: {}
+
+jobs:
+  verify-upstream-merge:
+    if: >-
+      github.repository == 'extrememicro/anything-llm' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'pyming' &&
+      github.event.pull_request.head.repo.full_name == 'extrememicro/anything-llm' &&
+      github.event.pull_request.user.login == 'github-actions[bot]' &&
+      github.event.pull_request.user.type == 'Bot' &&
+      startsWith(github.event.pull_request.head.ref, 'automation/upstream-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      merge_sha: ${{ steps.event.outputs.merge_sha }}
+      upstream_tag: ${{ steps.event.outputs.upstream_tag }}
+      tag: ${{ steps.event.outputs.tag }}
+      should_release: ${{ steps.verify.outputs.should_release }}
+    steps:
+      - name: Validate the event and App configuration
+        id: event
+        env:
+          APP_ID: ${{ vars.PYMING_RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          export LC_ALL=C
+
+          # Actions expression string comparisons are case-insensitive. Check the exact event here.
+          jq -e '
+            .action == "closed" and .repository.full_name == "extrememicro/anything-llm" and
+            (.pull_request | .merged == true and .base.ref == "pyming" and
+              .head.repo.full_name == "extrememicro/anything-llm" and
+              .user.login == "github-actions[bot]" and .user.type == "Bot")
+          ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'Not a qualifying bot-authored upstream merge.'
+
+          jq -e '
+            .pull_request.merged_by | .type == "User" and
+              (.login | type == "string" and length > 0) and .login != "github-actions[bot]"
+          ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'The upstream PR must be merged by a human user.'
+
+          head_ref=$(jq -er '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
+          [[ "$head_ref" =~ ^automation/upstream-(v?([0-9]+\.[0-9]+\.[0-9]+))$ ]] || fail 'Invalid stable upstream branch name.'
+          upstream_tag=${BASH_REMATCH[1]}
+          version=${BASH_REMATCH[2]}
+          # Match the existing publishing workflow's supported tag lengths.
+          [[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || fail 'Version exceeds the container release tag length limit.'
+          merge_sha=$(jq -er '.pull_request.merge_commit_sha' "$GITHUB_EVENT_PATH")
+          head_sha=$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
+          pr=$(jq -er '.pull_request.number' "$GITHUB_EVENT_PATH")
+          [[ "$merge_sha" =~ ^[0-9a-f]{40}$ && "$head_sha" =~ ^[0-9a-f]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]] || fail 'Missing or invalid merge SHA, head SHA, or PR number.'
+          [[ "$APP_ID" =~ ^[1-9][0-9]*$ && -n "$APP_KEY" ]] || fail 'Configure PYMING_RELEASE_APP_ID and PYMING_RELEASE_APP_PRIVATE_KEY before releasing.'
+          printf 'merge_sha=%s\nhead_sha=%s\npr=%s\nupstream_tag=%s\nversion=%s\ntag=pyming-v%s\n' \
+            "$merge_sha" "$head_sha" "$pr" "$upstream_tag" "$version" "$version" >> "$GITHUB_OUTPUT"
+
+      # Do not run any code from this checkout. Only inspect Git objects and read package JSON.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: pyming
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Mint read-only ruleset token
+        id: ruleset-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ vars.PYMING_RELEASE_APP_ID }}
+          private-key: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+          owner: extrememicro
+          repositories: anything-llm
+          permission-administration: read
+
+      - name: Verify the upstream release, merge, ruleset, and release availability
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RULESET_TOKEN: ${{ steps.ruleset-token.outputs.token }}
+          MERGE_SHA: ${{ steps.event.outputs.merge_sha }}
+          HEAD_SHA: ${{ steps.event.outputs.head_sha }}
+          PR: ${{ steps.event.outputs.pr }}
+          UPSTREAM_TAG: ${{ steps.event.outputs.upstream_tag }}
+          VERSION: ${{ steps.event.outputs.version }}
+          PYMING_TAG: ${{ steps.event.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          repo=repos/extrememicro/anything-llm
+          base_ref=refs/heads/pyming
+
+          gh api "repos/Mintplex-Labs/anything-llm/releases/tags/$UPSTREAM_TAG" |
+            jq -e --arg tag "$UPSTREAM_TAG" '
+              .tag_name == $tag and .draft == false and .prerelease == false and
+              (.published_at | type == "string" and length > 0)
+            ' >/dev/null || fail 'Could not verify a published stable upstream release.'
+          git fetch --no-tags https://github.com/Mintplex-Labs/anything-llm.git \
+            "refs/tags/${UPSTREAM_TAG}:refs/upstream/release"
+          upstream_sha=$(git rev-parse --verify 'refs/upstream/release^{commit}')
+          git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/pyming || fail 'Merge is not on origin/pyming.'
+          # A merge commit for this PR must have exactly two parents and the PR head as the second.
+          parents=$(git show --no-patch --format=%P "$MERGE_SHA")
+          read -r first_parent second_parent extra_parents <<< "$parents"
+          [[ -n "$first_parent" && "$second_parent" == "$HEAD_SHA" && -z "$extra_parents" ]] || fail 'Expected a merge commit for the exact PR head.'
+          git merge-base --is-ancestor "$upstream_sha" "$MERGE_SHA" || fail 'Merge does not contain the upstream release commit.'
+          if git merge-base --is-ancestor "$upstream_sha" "$first_parent"; then
+            fail 'Upstream release was already present before this merge.'
+          elif [[ $? != 1 ]]; then
+            fail 'Could not verify first-parent ancestry.'
+          fi
+          for manifest in package.json server/package.json; do
+            git show "$MERGE_SHA:$manifest" | jq -e --arg version "$VERSION" '.version == $version' >/dev/null ||
+              fail "Version mismatch in $manifest at the merge commit."
+          done
+
+          # Do not filter by result: a failed or bypassed suite for this SHA must not be hidden.
+          for attempt in 1 2 3; do
+            # Capture the API exit status before parsing. A timeout can leave partial output.
+            if response=$(GH_TOKEN="$RULESET_TOKEN" timeout 10s gh api --paginate --slurp --method GET "$repo/rulesets/rule-suites" \
+              -f "ref=$base_ref" -f time_period=week -F per_page=100); then
+              suites=$(jq -ce --arg sha "$MERGE_SHA" '
+                select(length > 0 and all(.[]; type == "array")) | add | map(select(.after_sha == $sha))
+              ' <<< "$response") || fail 'Invalid ruleset insights response.'
+              [[ "$suites" == '[]' ]] || break
+            else
+              status=$?
+              [[ "$status" == 124 ]] || fail "Could not read ruleset insights (gh exit $status)."
+              [[ "$attempt" != 3 ]] || fail 'Ruleset insights request timed out after three attempts.'
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 2; fi
+          done
+          suite_id=$(jq -er --arg ref "$base_ref" '
+            if length == 1 and .[0].ref == $ref and .[0].result == "pass" then
+              .[0].id | select(type == "number" and . > 0 and floor == .)
+            else empty end
+          ' <<< "$suites") || fail 'Expected exactly one passing rule suite. Missing, failed, or bypassed suites cannot release.'
+          GH_TOKEN="$RULESET_TOKEN" gh api "$repo/rulesets/rule-suites/$suite_id?include_metadata=true" |
+            jq -e --arg sha "$MERGE_SHA" --arg ref "$base_ref" --argjson id "$suite_id" --argjson pr "$PR" '
+              .id == $id and .after_sha == $sha and .ref == $ref and .result == "pass" and
+              ([.rule_evaluations[] | select(.enforcement == "active" and
+                .rule_source.type == "ruleset" and .rule_source.name == "pyming merge-gate")] as $rules |
+                any($rules[]; .rule_type == "pull_request" and .result == "pass" and
+                  (.metadata == null or .metadata.pull_request.number == $pr)) and
+                any($rules[]; .rule_type == "required_status_checks" and .result == "pass"))
+            ' >/dev/null || fail 'The active pyming merge-gate did not prove both PR-only merging and required checks for this merge.'
+
+          gh api --paginate --slurp "$repo/commits/$HEAD_SHA/check-runs?check_name=build&filter=latest&per_page=100" |
+            jq -e --arg sha "$HEAD_SHA" 'any(.[].check_runs[]; .name == "build" and .app.id == 15368 and
+              .head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null ||
+            fail 'No successful GitHub Actions build for the exact PR head.'
+
+          # A successful list response distinguishes a missing release from an API failure.
+          releases=$(gh api --paginate --slurp "$repo/releases?per_page=100" |
+            jq -ce --arg tag "$PYMING_TAG" '
+              select(length > 0 and all(.[]; type == "array")) | add | map(select(.tag_name == $tag))
+            ')
+          refs=$(gh api "$repo/git/matching-refs/tags/$PYMING_TAG" |
+            jq -ce --arg ref "refs/tags/$PYMING_TAG" 'select(type == "array") | map(select(.ref == $ref))')
+          if [[ "$refs" == '[]' && "$releases" == '[]' ]]; then
+            echo 'should_release=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          existing=$(git rev-parse --verify "refs/tags/${PYMING_TAG}^{commit}") || fail 'Existing release state is incomplete or changed during verification. Inspect the tag and release manually.'
+          [[ "$existing" == "$MERGE_SHA" && "$(git rev-parse --verify "refs/tags/$PYMING_TAG")" == "$(jq -er 'if length == 1 then .[0].object.sha else empty end' <<< "$refs")" ]] ||
+            fail 'Existing PYMING tag conflicts with the verified merge. Do not overwrite or auto-bump it.'
+          jq -e 'length == 1 and .[0].draft == false and .[0].prerelease == false and
+            (.[0].published_at | type == "string" and length > 0)' <<< "$releases" >/dev/null ||
+            fail 'Existing PYMING tag has no matching published stable release. Inspect and recover manually.'
+          echo '::notice::The exact PYMING tag and stable release already exist for this merge. Nothing to do.'
+          echo 'should_release=false' >> "$GITHUB_OUTPUT"
+
+  create-release:
+    needs: verify-upstream-merge
+    if: needs.verify-upstream-merge.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mint release token
+        id: release-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ vars.PYMING_RELEASE_APP_ID }}
+          private-key: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+          owner: extrememicro
+          repositories: anything-llm
+          permission-contents: write
+
+      - name: Publish stable PYMING release
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          MERGE_SHA: ${{ needs.verify-upstream-merge.outputs.merge_sha }}
+          UPSTREAM_TAG: ${{ needs.verify-upstream-merge.outputs.upstream_tag }}
+          PYMING_TAG: ${{ needs.verify-upstream-merge.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          repo=extrememicro/anything-llm
+
+          # GitHub hides drafts from read-only tokens. Recheck all releases before writing.
+          gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
+            jq -e --arg tag "$PYMING_TAG" '
+              select(length > 0 and all(.[]; type == "array")) | add | all(.[]; .tag_name != $tag)
+            ' >/dev/null ||
+            fail 'Could not prove release availability, including drafts. Inspect existing releases before retrying.'
+
+          # GitHub ignores --target for an existing tag. Reserve the exact ref atomically so a
+          # concurrent creator cannot make this release point to a different commit.
+          gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$PYMING_TAG" -f "sha=$MERGE_SHA" |
+            jq -e --arg ref "refs/tags/$PYMING_TAG" --arg sha "$MERGE_SHA" '
+              .ref == $ref and .object.type == "commit" and .object.sha == $sha
+            ' >/dev/null || fail 'Could not reserve the exact immutable tag. Inspect the tag before retrying.'
+          gh release create "$PYMING_TAG" --repo "$repo" --verify-tag --target "$MERGE_SHA" --prerelease=false \
+            --title "$PYMING_TAG" --notes "Integrates Mintplex-Labs/anything-llm $UPSTREAM_TAG into PYMING at $MERGE_SHA." ||
+            fail 'Release publication failed after tag reservation. Inspect the immutable tag and release before recovering manually.'
