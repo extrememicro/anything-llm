@@ -234,7 +234,8 @@ function HomeContent({ workspace, setWorkspace, threadSlug, setThreadSlug }) {
   }, []);
 
   async function submitMessage(message, attachments = []) {
-    if (!message || loading || (!workspace && !canCreateWorkspace(user?.role))) return;
+    if (!message || loading || (!workspace && !canCreateWorkspace(user?.role)))
+      return;
     setLoading(true);
     try {
       let targetWorkspace = workspace;
