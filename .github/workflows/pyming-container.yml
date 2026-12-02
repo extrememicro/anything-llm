@@ -26,20 +26,25 @@ jobs:
           fetch-depth: ${{ github.event_name == 'release' && '0' || '1' }}
       - name: Verify the release tag
         if: github.event_name == 'release'
-        env:
-          REF_PROTECTED: ${{ github.ref_protected }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$REF_PROTECTED" != true || ! "$GITHUB_REF_NAME" =~ ^pyming-v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-r[1-9][0-9]{0,5})?$ ]]; then
-            echo "::error::Publishing requires a protected pyming-vX.Y.Z (optionally -rN) release tag."
+          export LC_ALL=C
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" ||
+            ! "$GITHUB_REF_NAME" =~ ^pyming-v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-r[1-9][0-9]{0,5})?$ ]]; then
+            echo "::error::Publishing requires a pyming-vX.Y.Z release tag, optionally ending in -rN."
             exit 1
           fi
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/pyming || {
-            echo "::error::The release commit must already be on pyming."
+          if ! tag_commit=$(git rev-parse --verify "${GITHUB_REF}^{commit}") ||
+            ! checked_commit=$(git rev-parse --verify HEAD) ||
+            [[ "$tag_commit" != "$GITHUB_SHA" || "$checked_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::The release tag and checkout must both resolve to the release event commit."
             exit 1
-          }
+          fi
+          if ! git merge-base --is-ancestor "$checked_commit" refs/remotes/origin/pyming; then
+            echo "::error::Could not verify that the release commit is already on origin/pyming."
+            exit 1
+          fi
       - name: Build linux/amd64 image
         shell: bash
         run: |
@@ -121,6 +126,21 @@ jobs:
           image="ghcr.io/extrememicro/anything-llm:${GITHUB_REF_NAME}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker tag pyming-ci:checked "$image"
-          docker push "$image"
-          printf 'Published `%s` from `%s`. See the push output for the registry digest.\n' \
-            "$image" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          push_log=$(mktemp)
+          trap 'rm -f -- "$push_log"' EXIT
+          if ! docker push "$image" | tee "$push_log"; then
+            echo "::error::The image push to GHCR failed or its output could not be recorded."
+            exit 1
+          fi
+          # Docker reports the pushed manifest as "<tag>: digest: <digest> size: <bytes>".
+          if ! digest=$(LC_ALL=C awk -v label="${image##*:}:" '
+            $1 == label && $2 == "digest:" {
+              if (NF != 5 || $4 != "size:" || $5 !~ /^[0-9]+$/ || ++matches != 1) exit 1
+              print $3
+            }
+          ' "$push_log") || [[ ! "$digest" =~ ^sha256:[0123456789abcdef]{64}$ ]]; then
+            echo "::error::The push did not report exactly one valid SHA-256 manifest digest for the release tag."
+            exit 1
+          fi
+          printf 'Published `%s` from `%s`.\n\nImmutable image: `%s@%s`\n' \
+            "$image" "$GITHUB_SHA" "${image%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"
