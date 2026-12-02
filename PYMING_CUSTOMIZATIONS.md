@@ -1,0 +1,31 @@
+# PYMING customizations
+
+This branch adds a `colaborador` multi-user role. Collaborators can chat in assigned workspaces and use the chat upload-and-embed flow there. They cannot open the Manage Workspace document library, browse instance-wide local files, create workspaces, purge global documents, or access system, user, or workspace settings.
+
+## Maintained differences
+
+- Backend role validation and role-selection hierarchy include `colaborador`.
+- Assigned-workspace atomic upload-and-embed and user/workspace-scoped parsed-file embedding explicitly allow collaborators and retain workspace membership middleware before file upload. Standalone upload/link processing, global document-path embedding, folder, watched-document, and purge operations remain manager/admin-only.
+- Since v1.20.0, the workspace embedding progress and queue are privileged. Collaborator chat uploads must embed through their own parsed-file IDs rather than moving files into the global library or using the workspace queue.
+- Frontend role controls expose the role while hiding manager/admin navigation, settings, and the Manage Workspace document-library button.
+Authorization remains server-enforced; frontend visibility is not a security boundary. Review this inventory after every upstream merge.
+
+## Upstream updates
+
+Use `pyming` as the maintained and default branch of `extrememicro/anything-llm`. Once these workflows are on that branch, **Update from upstream** runs Mondays at 05:17 UTC or manually via **Actions → Update from upstream → Run workflow** on `pyming`. GitHub runs scheduled workflows on the default branch and may disable schedules in inactive public repositories.
+
+The job checks GitHub's latest stable release of `Mintplex-Labs/anything-llm`, skips commits already in `pyming`, and proposes an ordinary merge PR from `automation/upstream-<tag>`. It reuses an open proposal without rewriting the branch. Conflicts, unexpected existing branches, or an earlier proposal closed without integration require a maintainer; the job fails rather than overwriting work or silently reopening the PR. Leave automation branches for the job/maintainers. Merge reviewed proposals with a **merge commit** (not squash or rebase), so the upstream commit remains an ancestor and is skipped on future runs. Protect `pyming` with human review and the `PYMING container / build` PR check, require the PR to be current with its base, and review upstream changes to `.github/workflows/` before merging. The job never merges or approves PRs.
+
+The repository administrator must enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests** (the owner/org policy must permit it). The job only asks for `contents: write` and `pull-requests: write`; do not grant default write access to all workflows to make this work. For a PR created or updated with the built-in `GITHUB_TOKEN`, GitHub documents that `pull_request` runs for `opened`, `synchronize`, and `reopened` can be created in an approval-required state; a maintainer with write access must approve the runs in the PR UI. Other events created with that token generally do not start workflows (`workflow_dispatch` and `repository_dispatch` are exceptions). Verify this on the first new upstream PR; do not bypass required checks if runs are absent. If fully unattended PR check starts are needed later, consider a repository-scoped GitHub App installation token with only Contents and Pull requests write permissions. No App or additional credentials are used here.
+
+References: [Triggering workflows from a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow) · [Configuring the repository's workflow permissions](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests).
+
+## Container releases
+
+PRs to `pyming` and pushes to `pyming` build and smoke-test the linux/amd64 image without publishing. To publish, a maintainer publishes a **non-prerelease GitHub Release** for a protected `pyming-vX.Y.Z` tag (or `pyming-vX.Y.Z-rN` for a packaging revision) on an already reviewed commit in `pyming`. A branch push, a tag push by itself, or a prerelease does not publish. Create and publish the release as a maintainer, not from another workflow using `GITHUB_TOKEN`.
+
+Before the first release, configure a tag ruleset for `pyming-v*` restricting creation to authorized releasers and preventing updates/deletion, and provision the `pyming-ghcr-release` Actions environment with required reviewers (prevent self-review) and tag-only access for `pyming-v*`. The environment name in YAML does **not** create approval rules. Ensure GHCR allows the repository's Actions token to write `ghcr.io/extrememicro/anything-llm` (grant repository access under the package's **Manage Actions access** if it already exists and does not inherit it); confirm package visibility separately. No registry PAT or deployment is required.
+
+The release job rebuilds from the tagged commit, starts that image in an isolated CI container, and checks `/api/ping`. A separate job with package write access publishes the **same checked CI image**, not the earlier locally validated image or a second build. The smoke check is not a replacement for collaborator authorization tests. The Dockerfile's external build inputs are not all digest-pinned, so the CI rebuild is not guaranteed to match a local build byte-for-byte. This save/load flow does not emit BuildKit SBOM or provenance attestations; it records the source revision on the image and the transfer checksum. If publishing the exact already-tested local image is required instead, that is a separate digest-verified promotion, not this workflow.
+
+GHCR publishes only `pyming-vX.Y.Z[-rN]-<run-id>.<attempt>` tags, avoiding collisions with upstream tags and between CI runs or retries. No moving `latest`, `pyming`, or bare version alias is written. Record the GHCR digest from the push and use the digest when consuming the release. Retry a failed publish from a fresh full run if the checked artifact has expired.

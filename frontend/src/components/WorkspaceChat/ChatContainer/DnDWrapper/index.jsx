@@ -4,6 +4,7 @@ import System from "@/models/system";
 import { useDropzone } from "react-dropzone";
 import DndIcon from "./dnd-icon.png";
 import Workspace from "@/models/workspace";
+import useUser from "@/hooks/useUser";
 import showToast from "@/utils/toast";
 import FileUploadWarningModal from "./FileUploadWarningModal";
 import EmbeddingProgressModal from "./EmbeddingProgressModal";
@@ -66,7 +67,9 @@ export function DnDFileUploaderProvider({
 }
 
 function DnDFileUploader({ workspace, threadSlug, children }) {
+  const { user } = useUser();
   const mountedRef = useRef(true);
+  const scopedEmbeddingRef = useRef(false);
   const [files, setFiles] = useState([]);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -332,7 +335,7 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
 
     // Wait for all promises to resolve in some way before dispatching the event to unlock the send button
     Promise.all(promises).finally(() => {
-      if (mountedRef.current)
+      if (mountedRef.current && !scopedEmbeddingRef.current)
         window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSED_EVENT));
     });
   }
@@ -358,7 +361,8 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
     setShowWarningModal(false);
     setPendingFiles([]);
     setTokenCount(0);
-    window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSED_EVENT));
+    if (!scopedEmbeddingRef.current)
+      window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSED_EVENT));
   };
 
   const handleContinueAnyway = async () => {
@@ -388,8 +392,77 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
     setTokenCount(0);
   };
 
+  async function embedScopedParsedFiles() {
+    if (scopedEmbeddingRef.current) return;
+    scopedEmbeddingRef.current = true;
+    try {
+      setShowWarningModal(false);
+      setPendingFiles([]);
+      setTokenCount(0);
+      const pendingIds = new Set(
+        pendingFiles.map(({ attachment }) => attachment.uid)
+      );
+      setFiles((prev) =>
+        prev.map((file) =>
+          pendingIds.has(file.uid) ? { ...file, status: "in_progress" } : file
+        )
+      );
+      window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSING_EVENT));
+
+      // Collaborators can embed their parsed files, but cannot use the queue
+      // endpoints or open the workspace embedding progress stream.
+      const results = new Map();
+      for (const { attachment, parsedFileId } of pendingFiles) {
+        if (!mountedRef.current) return;
+        let error = "Failed to embed file";
+        try {
+          const { response, data } = await Workspace.embedParsedFile(
+            workspace.slug,
+            parsedFileId
+          );
+          if (response.ok && data?.success === true) {
+            // Dismissing this chip must not call the privileged unembed API.
+            results.set(attachment.uid, {
+              status: "embedded",
+              error: null,
+              document: null,
+            });
+            continue;
+          }
+          error = data?.error || error;
+        } catch {
+          // Transport and invalid-response errors are failures for this file.
+        }
+        results.set(attachment.uid, { status: "failed", error });
+      }
+
+      if (!mountedRef.current) return;
+      setFiles((prev) =>
+        prev.map((file) =>
+          results.has(file.uid) ? { ...file, ...results.get(file.uid) } : file
+        )
+      );
+      const allEmbedded = [...results.values()].every(
+        ({ status }) => status === "embedded"
+      );
+      showToast(
+        allEmbedded
+          ? `${results.size} ${pluralize("file", results.size)} embedded successfully`
+          : "Failed to embed files",
+        allEmbedded ? "success" : "error"
+      );
+    } finally {
+      scopedEmbeddingRef.current = false;
+      // Also refreshes the parsed-files menu via its existing listener.
+      if (mountedRef.current)
+        window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSED_EVENT));
+    }
+  }
+
   const handleEmbed = async () => {
     if (!pendingFiles.length) return;
+    if (user?.role === "colaborador") return embedScopedParsedFiles();
+
     const { locations } = await Workspace.moveParsedFiles(
       workspace.slug,
       pendingFiles.map((file) => file.parsedFileId)

@@ -1,0 +1,126 @@
+name: PYMING container
+
+on:
+  pull_request:
+    branches: [pyming]
+  push:
+    branches: [pyming]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'release' ||
+      (github.repository == 'extrememicro/anything-llm' &&
+       !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/pyming-v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'release' && '0' || '1' }}
+      - name: Verify the release tag
+        if: github.event_name == 'release'
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$REF_PROTECTED" != true || ! "$GITHUB_REF_NAME" =~ ^pyming-v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-r[1-9][0-9]{0,5})?$ ]]; then
+            echo "::error::Publishing requires a protected pyming-vX.Y.Z (optionally -rN) release tag."
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/pyming || {
+            echo "::error::The release commit must already be on pyming."
+            exit 1
+          }
+      - name: Build linux/amd64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --file docker/Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag pyming-ci:checked .
+      - name: Smoke-test the built image
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker run --detach --network none \
+            --env STORAGE_DIR=/app/server/storage --env DISABLE_TELEMETRY=true pyming-ci:checked)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          for attempt in {1..30}; do
+            if docker exec "$container" /bin/bash /usr/local/bin/docker-healthcheck.sh >/dev/null 2>&1; then
+              echo "The built image answered /api/ping."
+              exit 0
+            fi
+            if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then
+              break
+            fi
+            sleep 4
+          done
+          docker logs --tail 80 "$container"
+          echo "::error::The built image did not answer /api/ping."
+          exit 1
+      - name: Export the checked release image
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          docker save pyming-ci:checked | gzip -1 > pyming-image.tar.gz
+          sha256sum pyming-image.tar.gz > pyming-image.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'release'
+        with:
+          name: pyming-image
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/pyming-image.tar.gz
+            ${{ runner.temp }}/pyming-image.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'release' && github.repository == 'extrememicro/anything-llm' &&
+      !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/pyming-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pyming-ghcr-release
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pyming-image
+          path: ${{ runner.temp }}/pyming-image
+      - name: Verify and load the checked image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pyming-image"
+          sha256sum --check pyming-image.sha256
+          docker load --input pyming-image.tar.gz
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' pyming-ci:checked)
+          test "$revision" = "$GITHUB_SHA"
+      - name: Publish the checked image to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/extrememicro/anything-llm:${GITHUB_REF_NAME}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag pyming-ci:checked "$image"
+          docker push "$image"
+          printf 'Published `%s` from `%s`. See the push output for the registry digest.\n' \
+            "$image" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

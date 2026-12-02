@@ -22,7 +22,8 @@ export default function FileUploadWarningModal({
   fileCount = 1,
 }) {
   const { user } = useUser();
-  const canEmbed = !user || user.role !== "default";
+  const canEmbed =
+    !user || ["admin", "manager", "colaborador"].includes(user.role);
   if (!show) return null;
 
   return (

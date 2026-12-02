@@ -8,8 +8,9 @@ import { useModal } from "@/hooks/useModal";
 import Modal from "@/components/lib/Modal";
 
 const ModMap = {
-  admin: ["admin", "manager", "default"],
-  manager: ["manager", "default"],
+  admin: ["admin", "manager", "colaborador", "default"],
+  manager: ["manager", "colaborador", "default"],
+  colaborador: [],
   default: [],
 };
 

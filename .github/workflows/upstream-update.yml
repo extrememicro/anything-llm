@@ -1,0 +1,92 @@
+name: Update from upstream
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pyming-upstream-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'extrememicro/anything-llm' && github.ref == 'refs/heads/pyming'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: pyming
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Propose the latest stable upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/Mintplex-Labs/anything-llm/releases/latest --jq .tag_name)
+          if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Upstream latest release does not have the expected stable version tag."
+            exit 1
+          fi
+          git fetch --no-tags https://github.com/Mintplex-Labs/anything-llm.git \
+            "refs/tags/${tag}:refs/upstream/latest"
+          upstream=$(git rev-parse --verify 'refs/upstream/latest^{commit}')
+          base=$(git rev-parse HEAD)
+          if git merge-base --is-ancestor "$upstream" "$base"; then
+            echo "Upstream ${tag} is already integrated in pyming."
+            exit 0
+          fi
+
+          # Check the current base even when a proposal already exists, so new conflicts are visible.
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            merge --no-ff --no-edit "$upstream" || {
+              echo "::error::Cannot merge upstream ${tag} into pyming. Resolve the merge manually; no branch was pushed by this run."
+              exit 1
+            }
+
+          branch="automation/upstream-${tag}"
+          ref="refs/heads/${branch}"
+          if remote=$(git ls-remote --exit-code origin "$ref"); then
+            git fetch --no-tags origin "${ref}:refs/upstream/proposal"
+            if ! git merge-base --is-ancestor "$upstream" refs/upstream/proposal; then
+              echo "::error::Existing ${branch} does not contain upstream ${tag} at ${upstream}. Review the branch and upstream tag manually."
+              exit 1
+            fi
+          elif [[ $? == 2 ]]; then
+            remote=""
+          else
+            echo "::error::Could not determine whether ${branch} exists."
+            exit 1
+          fi
+
+          proposals=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f state=all -f base=pyming -f "head=extrememicro:${branch}" \
+            --jq 'map([.state, .html_url] | @tsv) | .[]')
+          if grep -q $'^open\t' <<< "$proposals"; then
+            if [[ -z "$remote" ]]; then
+              echo "::error::An open proposal exists but its branch is missing. Review it manually."
+              exit 1
+            fi
+            printf 'Reusing open proposal for %s:\n%s\n' "$tag" "$proposals"
+            exit 0
+          fi
+          if [[ -n "$proposals" ]]; then
+            echo "::error::A previous proposal for ${tag} was closed without integrating its upstream commit. Review it manually; no replacement was opened."
+            exit 1
+          fi
+
+          if [[ -z "$remote" ]]; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push origin "HEAD:${ref}"
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base pyming --head "$branch" \
+            --title "Merge upstream ${tag}" \
+            --body "Proposed merge of Mintplex-Labs/anything-llm ${tag} (${upstream}) into pyming. Review the upstream changes and PYMING collaborator behavior before merging."

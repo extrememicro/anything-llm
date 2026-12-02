@@ -102,6 +102,7 @@ export default function EditUserModal({ currentUser, user, closeModal }) {
             className="w-full h-[34px] px-3.5 text-sm rounded-lg outline-none bg-zinc-800 border border-zinc-800 text-zinc-100 light:bg-white light:border-slate-300 light:text-slate-900 focus:border-sky-500 light:focus:border-sky-500"
           >
             <option value="default">Default</option>
+            <option value="colaborador">Colaborador</option>
             <option value="manager">Manager</option>
             {currentUser?.role === "admin" && (
               <option value="admin">Administrator</option>

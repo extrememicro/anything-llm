@@ -39,6 +39,10 @@ import {
 } from "@/utils/chat/reasoningEffort";
 import MemoriesSidebar from "@/components/WorkspaceChat/ChatContainer/MemoriesSidebar";
 
+function canCreateWorkspace(role) {
+  return !["default", "colaborador"].includes(role);
+}
+
 async function getTargetWorkspace() {
   const lastVisited = safeJsonParse(
     localStorage.getItem(LAST_VISITED_WORKSPACE)
@@ -123,7 +127,7 @@ export default function Home() {
 
   // Handle paste events when no thread exists yet
   useEffect(() => {
-    if (threadSlug) return;
+    if (threadSlug || (!workspace && !canCreateWorkspace(user?.role))) return;
 
     async function handlePaste(e) {
       const files = e.detail?.files;
@@ -143,10 +147,11 @@ export default function Home() {
     window.addEventListener(PASTE_ATTACHMENT_EVENT, handlePaste);
     return () =>
       window.removeEventListener(PASTE_ATTACHMENT_EVENT, handlePaste);
-  }, [workspace, threadSlug]);
+  }, [workspace, threadSlug, user]);
 
   async function handleDropWithoutWorkspace(acceptedFiles) {
     setDragging(false);
+    if (!canCreateWorkspace(user?.role)) return;
     pendingFilesRef.current = acceptedFiles;
     const draft = currentDraft();
     const ws = await createDefaultWorkspace(t("new-workspace.placeholder"));
@@ -170,7 +175,7 @@ export default function Home() {
     );
   }
 
-  if (!workspace && user?.role === "default") {
+  if (!workspace && !canCreateWorkspace(user?.role)) {
     return <NoWorkspacesAssigned />;
   }
 
@@ -212,6 +217,7 @@ export default function Home() {
 
 function HomeContent({ workspace, setWorkspace, threadSlug, setThreadSlug }) {
   const { t } = useTranslation();
+  const { user } = useUser();
   const greeting = useGreeting();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -228,7 +234,7 @@ function HomeContent({ workspace, setWorkspace, threadSlug, setThreadSlug }) {
   }, []);
 
   async function submitMessage(message, attachments = []) {
-    if (!message || loading) return;
+    if (!message || loading || (!workspace && !canCreateWorkspace(user?.role))) return;
     setLoading(true);
     try {
       let targetWorkspace = workspace;

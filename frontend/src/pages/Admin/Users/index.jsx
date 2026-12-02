@@ -116,6 +116,10 @@ const ROLE_HINT = {
     "Can only send chats with workspaces they are added to by admin or managers.",
     "Cannot modify any settings at all.",
   ],
+  colaborador: [
+    "Can chat and embed their own chat attachments in assigned workspaces.",
+    "Cannot access the document library, settings, user management, or unassigned workspaces.",
+  ],
   manager: [
     "Can view, create, and delete any workspaces and modify workspace-specific settings.",
     "Can create, update and invite new users to the instance.",
