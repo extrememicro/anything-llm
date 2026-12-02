@@ -11,6 +11,7 @@ import DocumentSettings from "./Documents";
 import DataConnectors from "./DataConnectors";
 import { EmbeddingProgressProvider } from "@/EmbeddingProgressContext";
 import { useModalEscape } from "@/hooks/useModalEscape";
+import { canManageWorkspace } from "@/utils/workspacePermissions";
 
 const noop = () => {};
 const ManageWorkspace = ({ hideModal = noop, providedSlug = null }) => {
@@ -79,7 +80,7 @@ const ManageWorkspace = ({ hideModal = noop, providedSlug = null }) => {
             </button>
           </div>
 
-          {["admin", "manager"].includes(user?.role) && (
+          {canManageWorkspace(user) && (
             <ModalTabSwitcher
               selectedTab={selectedTab}
               setSelectedTab={setSelectedTab}
@@ -136,7 +137,7 @@ export function useManageWorkspaceModal() {
   const [showing, setShowing] = useState(false);
 
   function showModal() {
-    if (["admin", "manager"].includes(user?.role)) {
+    if (canManageWorkspace(user)) {
       setShowing(true);
     }
   }
