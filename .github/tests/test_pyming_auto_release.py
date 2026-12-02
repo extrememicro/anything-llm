@@ -59,7 +59,6 @@ function gh() {
       echo "$SUITES"
       return "$SUITE_EXIT" ;;
     *'/check-runs?'*) [[ "$GH_TOKEN" == builtin ]] && echo "$CHECKS" ;;
-    *'/reviews?'*) [[ "$GH_TOKEN" == builtin ]] && echo "$REVIEWS" ;;
     *'/releases?per_page=100') echo "$RELEASES" ;;
     *'/git/matching-refs/tags/'*) echo "$REFS" ;;
     *'POST repos/extrememicro/anything-llm/git/refs'*)
@@ -101,6 +100,7 @@ class ReleaseWorkflow(unittest.TestCase):
             "base": {"ref": "pyming"}, "head": {"repo": {"full_name": "extrememicro/anything-llm"},
                                                "ref": "automation/upstream-v1.2.3", "sha": HEAD},
             "user": {"login": "github-actions[bot]", "type": "Bot"},
+            "merged_by": {"login": "maintainer", "type": "User"},
         }
         self.env = dict(os.environ, GITHUB_EVENT_PATH=str(self.event_file), GITHUB_OUTPUT=str(self.output),
                         WRITES=str(self.writes), APP_ID="123", APP_KEY="synthetic", GH_TOKEN="builtin",
@@ -114,8 +114,6 @@ class ReleaseWorkflow(unittest.TestCase):
             "SUITE_DETAIL": suite_detail(),
             "CHECKS": [{"check_runs": [{"name": "build", "app": {"id": 15368}, "head_sha": HEAD,
                                         "status": "completed", "conclusion": "success"}]}],
-            "REVIEWS": [[{"user": {"id": 3, "type": "User", "login": "maintainer"},
-                          "id": 4, "submitted_at": STAMP, "state": "APPROVED"}]],
             "RELEASES": [[]], "REFS": [],
         }
 
@@ -135,7 +133,7 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_yaml_shell_and_permission_boundaries(self):
         self.assertEqual(WORKFLOW["on"], {"pull_request_target": {"types": ["closed"], "branches": ["pyming"]}})
         self.assertEqual(WORKFLOW["permissions"], {})
-        self.assertEqual(VERIFY["permissions"], {"contents": "read", "checks": "read", "pull-requests": "read"})
+        self.assertEqual(VERIFY["permissions"], {"contents": "read", "checks": "read"})
         self.assertEqual(CREATE["needs"], "verify-upstream-merge")
         self.assertEqual(CREATE["if"], "needs.verify-upstream-merge.outputs.should_release == 'true'")
         for job, permission in ((VERIFY, {"permission-administration": "read"}),
@@ -147,11 +145,28 @@ class ReleaseWorkflow(unittest.TestCase):
                     self.assertNotIn("${{", step["run"])
                     subprocess.run(["bash", "-n"], text=True, input=step["run"], check=True)
 
-    def test_qualifying_event_and_merge(self):
+    def test_qualifying_human_merge_without_reviews(self):
+        # No review evidence is supplied. The mock rejects any reviews API call.
         self.run_step(VERIFY["steps"][0])
         self.assertIn(f"tag={TAG}\n", self.output.read_text())
         self.run_step(VERIFY["steps"][-1])
         self.assertIn("should_release=true\n", self.output.read_text())
+
+    def test_bot_or_missing_merge_actor_fails_closed(self):
+        for actor in (
+            {"login": "automation[bot]", "type": "Bot"},
+            {"login": "github-actions[bot]", "type": "User"},
+            {"type": "User"},
+            {"login": "maintainer"},
+            None,
+        ):
+            with self.subTest(actor=actor):
+                self.pr["merged_by"] = actor
+                self.run_step(VERIFY["steps"][0], "must be merged by a human user")
+                self.assertFalse(self.output.exists())
+        del self.pr["merged_by"]
+        self.run_step(VERIFY["steps"][0], "must be merged by a human user")
+        self.assertFalse(self.output.exists())
 
     def test_missing_app_config(self):
         for field in ("APP_KEY", "APP_ID"):
@@ -203,13 +218,13 @@ class ReleaseWorkflow(unittest.TestCase):
         self.run_step(VERIFY["steps"][-1], "Could not verify first-parent ancestry", FIRST_PARENT_EXIT="128")
         self.run_step(VERIFY["steps"][-1], "Version mismatch", MANIFEST='{"version":"1.2.4"}')
 
-    def test_checks_and_reviews_are_required(self):
+    def test_successful_github_actions_build_is_required(self):
         check = self.fixture["CHECKS"][0]["check_runs"][0]
-        check["app"]["id"] = 1
-        self.run_step(VERIFY["steps"][-1], "No successful GitHub Actions build")
-        check["app"]["id"] = 15368
-        self.fixture["REVIEWS"][0][0]["state"] = "DISMISSED"
-        self.run_step(VERIFY["steps"][-1], "No non-author human approval")
+        for overrides in ({"app": {"id": 1}}, {"conclusion": "failure"}, {"head_sha": FIRST}):
+            with self.subTest(overrides=overrides):
+                self.fixture["CHECKS"][0]["check_runs"] = [dict(check, **overrides)]
+                self.run_step(VERIFY["steps"][-1], "No successful GitHub Actions build")
+                self.assertFalse(self.output.exists())
 
     def test_existing_release_and_tag_states(self):
         self.fixture["REFS"] = [{"ref": f"refs/tags/{TAG}", "object": {"sha": MERGE}}]

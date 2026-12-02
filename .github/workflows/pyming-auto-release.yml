@@ -22,7 +22,6 @@ jobs:
     permissions:
       contents: read
       checks: read
-      pull-requests: read
     outputs:
       merge_sha: ${{ steps.event.outputs.merge_sha }}
       upstream_tag: ${{ steps.event.outputs.upstream_tag }}
@@ -47,6 +46,11 @@ jobs:
               .head.repo.full_name == "extrememicro/anything-llm" and
               .user.login == "github-actions[bot]" and .user.type == "Bot")
           ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'Not a qualifying bot-authored upstream merge.'
+
+          jq -e '
+            .pull_request.merged_by | .type == "User" and
+              (.login | type == "string" and length > 0) and .login != "github-actions[bot]"
+          ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'The upstream PR must be merged by a human user.'
 
           head_ref=$(jq -er '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
           [[ "$head_ref" =~ ^automation/upstream-(v?([0-9]+\.[0-9]+\.[0-9]+))$ ]] || fail 'Invalid stable upstream branch name.'
@@ -150,20 +154,12 @@ jobs:
                 any($rules[]; .rule_type == "pull_request" and .result == "pass" and
                   (.metadata == null or .metadata.pull_request.number == $pr)) and
                 any($rules[]; .rule_type == "required_status_checks" and .result == "pass"))
-            ' >/dev/null || fail 'The active pyming merge-gate did not prove both PR review and required checks for this merge.'
+            ' >/dev/null || fail 'The active pyming merge-gate did not prove both PR-only merging and required checks for this merge.'
 
           gh api --paginate --slurp "$repo/commits/$HEAD_SHA/check-runs?check_name=build&filter=latest&per_page=100" |
             jq -e --arg sha "$HEAD_SHA" 'any(.[].check_runs[]; .name == "build" and .app.id == 15368 and
               .head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null ||
             fail 'No successful GitHub Actions build for the exact PR head.'
-          merged_at=$(jq -er '.pull_request.merged_at | select(type == "string" and length > 0)' "$GITHUB_EVENT_PATH")
-          gh api --paginate --slurp "$repo/pulls/$PR/reviews?per_page=100" |
-            jq -e --arg cutoff "$merged_at" '
-              add | map(select(.user.type == "User" and (.user.login | type == "string" and length > 0) and
-                .user.login != "github-actions[bot]" and (.submitted_at | type == "string") and
-                .submitted_at <= $cutoff and .state != "COMMENTED" and .state != "PENDING")) |
-              group_by(.user.id) | any(.[]; sort_by(.submitted_at, .id) | last | .state == "APPROVED")
-            ' >/dev/null || fail 'No non-author human approval for the PR at merge time.'
 
           # A successful list response distinguishes a missing release from an API failure.
           releases=$(gh api --paginate --slurp "$repo/releases?per_page=100" |
