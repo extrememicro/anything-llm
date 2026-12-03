@@ -1,13 +1,18 @@
 # PYMING customizations
 
-This branch adds a `colaborador` multi-user role. Collaborators can chat in assigned workspaces and use the chat upload-and-embed flow there. They cannot open the Manage Workspace document library, browse instance-wide local files, create workspaces, purge global documents, or access system, user, or workspace settings.
+This branch adds a `colaborador` multi-user role, reproducing the behaviour of the PYMING 1.14.0 fork. Collaborators can chat in the workspaces they are assigned to and open the workspace document modal from the sidebar upload button to upload, link, embed, pin, remove and organise documents there. They cannot create, edit or delete workspaces, purge documents from the instance, use live sync, or access system, user, or workspace settings.
 
 ## Maintained differences
 
 - Backend role validation and role-selection hierarchy include `colaborador`.
-- Assigned-workspace atomic upload-and-embed and user/workspace-scoped parsed-file embedding explicitly allow collaborators and retain workspace membership middleware before file upload. Standalone upload/link processing, global document-path embedding, folder, watched-document, and purge operations remain manager/admin-only.
-- Since v1.20.0, the workspace embedding progress and queue are privileged. Collaborator chat uploads must embed through their own parsed-file IDs rather than moving files into the global library or using the workspace queue.
-- Frontend role controls expose the role while hiding manager/admin navigation, settings, and the Manage Workspace document-library button.
+- Collaborator-allowed workspace routes (all with `validWorkspaceSlug`, which checks assignment in multi-user mode, before any `handleFileUpload`): `POST /workspace/:slug/upload`, `upload-link`, `update-embeddings`, `update-pin`, `upload-and-embed`, `embed-parsed-file/:fileId`, `DELETE /workspace/:slug/remove-and-unembed`, `embed-queue`, and `GET /workspace/:slug/embed-progress`. 1.14 lacked the membership check on `update-embeddings`; this branch enforces it.
+- Collaborator-allowed global document-panel routes (same as 1.14, no workspace filter): `GET /system/local-files`, `GET /system/local-files/search`, `POST /system/local-files/by-docpaths`, `POST /document/create-folder`, `POST /document/move-files`.
+- Still admin/manager-only: `/system/remove-document(s)`, `/system/remove-folder`, logo routes, `/workspace/new`, `/workspace/:slug/update`, workspace deletion, `reset-vector-db`, suggested-messages write, prompt history, `move-parsed-files`, `/workspace/:slug/update-watch-status`, `/experimental/*`, `/admin/*` and system settings. Collaborator chat attachments keep embedding through their own parsed-file IDs.
+- Frontend: `canManageWorkspaceDocuments` (single-user, admin, manager, colaborador) shows the sidebar upload button and opens the document modal; `canManageWorkspace` (single-user, admin, manager) still gates the workspace gear, settings pages and the Documents/Data Connectors tab switcher.
+- Known UI residue (as in 1.14): the document picker still shows the delete and watch controls; for collaborators the server rejects them with 401 and nothing is deleted.
+
+Residual exposure (accepted to match 1.14): the global document-panel routes are not workspace-scoped, so a collaborator can list and search every document in the instance storage, read document metadata by path, create folders and move documents between folders, and embed any listed document into a workspace they belong to. Likewise, `DELETE /workspace/:slug/remove-and-unembed` (allowed in 1.14) checks membership of `:slug` but then purges the given `documentLocation` from the whole instance, so a collaborator can delete any document whose path they know. Restrict these routes if collaborators must not see other workspaces' documents.
+
 Authorization remains server-enforced; frontend visibility is not a security boundary. Review this inventory after every upstream merge.
 
 ## Upstream updates

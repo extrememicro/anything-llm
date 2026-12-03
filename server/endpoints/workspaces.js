@@ -121,7 +121,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/upload",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
       handleFileUpload,
     ],
@@ -192,7 +192,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/upload-link",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
     ],
     async (request, response) => {
@@ -239,7 +239,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/update-embeddings",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
     ],
     async (request, response) => {
@@ -673,7 +673,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/update-pin",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
     ],
     async (request, response) => {
@@ -932,7 +932,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/remove-and-unembed",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
       handleFileUpload,
     ],
@@ -1050,7 +1050,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/embed-progress",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
     ],
     async (request, response) => {
@@ -1081,7 +1081,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/embed-queue",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
       validWorkspaceSlug,
     ],
     async (request, response) => {

@@ -514,7 +514,10 @@ function systemEndpoints(app) {
 
   app.get(
     "/system/local-files",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [
+      validatedRequest,
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+    ],
     async (request, response) => {
       try {
         const { folder, offset, limit } = queryParams(request);
@@ -536,7 +539,10 @@ function systemEndpoints(app) {
 
   app.get(
     "/system/local-files/search",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [
+      validatedRequest,
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+    ],
     async (request, response) => {
       try {
         const { q } = queryParams(request);
@@ -551,7 +557,10 @@ function systemEndpoints(app) {
 
   app.post(
     "/system/local-files/by-docpaths",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [
+      validatedRequest,
+      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+    ],
     async (request, response) => {
       try {
         const { docpaths = [] } = reqBody(request);

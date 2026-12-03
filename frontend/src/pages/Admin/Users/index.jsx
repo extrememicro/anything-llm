@@ -117,8 +117,8 @@ const ROLE_HINT = {
     "Cannot modify any settings at all.",
   ],
   colaborador: [
-    "Can chat and embed their own chat attachments in assigned workspaces.",
-    "Cannot access the document library, settings, user management, or unassigned workspaces.",
+    "Can chat and upload/manage documents in workspaces they are added to by admin or managers.",
+    "Cannot modify settings, manage users, or create workspaces.",
   ],
   manager: [
     "Can view, create, and delete any workspaces and modify workspace-specific settings.",
