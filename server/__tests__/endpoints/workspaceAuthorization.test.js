@@ -88,26 +88,68 @@ describe("collaborator workspace route authorization", () => {
   });
 
   test.each([
-    ["post", "/workspace/new"],
-    ["post", "/workspace/:slug/update"],
     ["post", "/workspace/:slug/upload"],
     ["post", "/workspace/:slug/upload-link"],
     ["post", "/workspace/:slug/update-embeddings"],
+    ["post", "/workspace/:slug/update-pin"],
     ["delete", "/workspace/:slug/remove-and-unembed"],
     ["get", "/workspace/:slug/embed-progress"],
     ["delete", "/workspace/:slug/embed-queue"],
-  ])("denies collaborator from privileged operation %s %s", (method, path) => {
-    expectPrivilegedOnly(route(routes, method, path));
-  });
+  ])(
+    "allows collaborator document management on assigned workspace %s %s",
+    (method, path) => {
+      const registered = route(routes, method, path);
+      expect(registered).toBeDefined();
+      expect(rolesFor(registered)).toEqual(
+        expect.arrayContaining([ROLES.admin, ROLES.manager, ROLES.colaborador])
+      );
+      expect(registered.middleware).toContain(validWorkspaceSlug);
+      if (registered.middleware.includes(handleFileUpload))
+        expectMembershipBeforeUpload(registered);
+    }
+  );
 
   test.each([
     [systemEndpoints, "get", "/system/local-files"],
     [systemEndpoints, "get", "/system/local-files/search"],
     [systemEndpoints, "post", "/system/local-files/by-docpaths"],
-    [systemEndpoints, "delete", "/system/remove-document"],
-    [systemEndpoints, "delete", "/system/remove-folder"],
     [documentEndpoints, "post", "/document/create-folder"],
     [documentEndpoints, "post", "/document/move-files"],
+  ])(
+    "allows collaborator on global document panel route %s %s",
+    (registerEndpoints, method, path) => {
+      const registered = route(
+        registeredRoutes(registerEndpoints),
+        method,
+        path
+      );
+      expect(registered).toBeDefined();
+      expect(rolesFor(registered)).toEqual(
+        expect.arrayContaining([ROLES.admin, ROLES.manager, ROLES.colaborador])
+      );
+    }
+  );
+
+  test.each([
+    ["post", "/workspace/new"],
+    ["post", "/workspace/:slug/update"],
+    ["delete", "/workspace/:slug"],
+    ["delete", "/workspace/:slug/reset-vector-db"],
+    ["post", "/workspace/:slug/suggested-messages"],
+    ["get", "/workspace/:slug/prompt-history"],
+    ["delete", "/workspace/:slug/prompt-history"],
+    ["delete", "/workspace/:slug/prompt-history/:id"],
+  ])("denies collaborator from privileged operation %s %s", (method, path) => {
+    expectPrivilegedOnly(route(routes, method, path));
+  });
+
+  test.each([
+    [systemEndpoints, "delete", "/system/remove-document"],
+    [systemEndpoints, "delete", "/system/remove-documents"],
+    [systemEndpoints, "delete", "/system/remove-folder"],
+    [systemEndpoints, "post", "/system/upload-logo"],
+    [systemEndpoints, "get", "/system/remove-logo"],
+    [systemEndpoints, "post", "/system/update-env"],
     [liveSyncEndpoints, "post", "/experimental/toggle-live-sync"],
     [liveSyncEndpoints, "get", "/experimental/live-sync/queues"],
     [liveSyncEndpoints, "post", "/workspace/:slug/update-watch-status"],

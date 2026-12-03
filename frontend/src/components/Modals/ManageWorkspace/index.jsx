@@ -11,7 +11,10 @@ import DocumentSettings from "./Documents";
 import DataConnectors from "./DataConnectors";
 import { EmbeddingProgressProvider } from "@/EmbeddingProgressContext";
 import { useModalEscape } from "@/hooks/useModalEscape";
-import { canManageWorkspace } from "@/utils/workspacePermissions";
+import {
+  canManageWorkspace,
+  canManageWorkspaceDocuments,
+} from "@/utils/workspacePermissions";
 
 const noop = () => {};
 const ManageWorkspace = ({ hideModal = noop, providedSlug = null }) => {
@@ -137,7 +140,7 @@ export function useManageWorkspaceModal() {
   const [showing, setShowing] = useState(false);
 
   function showModal() {
-    if (canManageWorkspace(user)) {
+    if (canManageWorkspaceDocuments(user)) {
       setShowing(true);
     }
   }
