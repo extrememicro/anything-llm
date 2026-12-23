@@ -63,6 +63,13 @@ jobs:
           for attempt in {1..30}; do
             if docker exec "$container" /bin/bash /usr/local/bin/docker-healthcheck.sh >/dev/null 2>&1; then
               echo "The built image answered /api/ping."
+              if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+                platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' pyming-ci:checked)
+                test "$platform" = linux/amd64
+                echo "Inspecting the $platform PR image."
+                expected=$(node --input-type=module - sources < .github/verify-image.mjs)
+                docker exec -i "$container" node --input-type=module - "$expected" < .github/verify-image.mjs
+              fi
               exit 0
             fi
             if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then

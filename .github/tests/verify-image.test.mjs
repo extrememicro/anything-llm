@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { test } from "node:test";
+import { sources, verifyNotices } from "../verify-image.mjs";
+
+test("image notices match the checkout on disk and over HTTP", async t => {
+  const expected = sources();
+  assert.equal(Object.keys(expected).length, 11);
+  const app = mkdtempSync(join(tmpdir(), "notice-test-"));
+  t.after(() => rmSync(app, { recursive: true, force: true }));
+  const dir = join(app, "server/public");
+  cpSync("LICENSE", join(app, "LICENSE"));
+  cpSync("frontend/public/licenses", join(dir, "licenses"), { recursive: true });
+  cpSync("frontend/public/LICENSE.txt", join(dir, "LICENSE.txt"));
+  let fallback = false;
+  const server = createServer((req, res) => {
+    const file = req.url === "/licenses/" ? "licenses/index.html" : req.url.slice(1);
+    if (!Object.hasOwn(expected, file)) return res.writeHead(404).end();
+    res.end(fallback && file === "licenses/index.html" ? "SPA fallback" : readFileSync(join(dir, file)));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const check = () => verifyNotices(expected, app, `http://127.0.0.1:${server.address().port}`);
+  await check();
+  fallback = true;
+  await assert.rejects(check(), /HTTP body: licenses\/index.html/);
+  fallback = false;
+  const notice = join(dir, "licenses/he-1.2.0.txt");
+  writeFileSync(notice, "different");
+  await assert.rejects(check(), /File mismatch: licenses\/he-1.2.0.txt/);
+  rmSync(notice);
+  await assert.rejects(check(), { code: "ERR_ASSERTION" });
+  writeFileSync(join(app, "LICENSE"), "wrong root");
+  await assert.rejects(check(), /\/app\/LICENSE/);
+});
