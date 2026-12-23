@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useContext } from "react";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
 import { useNavigate } from "react-router-dom";
 import { isMobile } from "react-device-detect";
 import { SidebarMobileHeader } from "@/components/Sidebar";
@@ -38,9 +39,10 @@ import {
   setSessionReasoningEffort,
 } from "@/utils/chat/reasoningEffort";
 import MemoriesSidebar from "@/components/WorkspaceChat/ChatContainer/MemoriesSidebar";
+import { rememberHomePage } from "@/utils/lastWorkspaceThread";
 
-function canCreateWorkspace(role) {
-  return !["default", "colaborador"].includes(role);
+function canCreateWorkspace(user) {
+  return userCan(user, PERMISSIONS.workspacesCreate);
 }
 
 async function getTargetWorkspace() {
@@ -96,6 +98,7 @@ export default function Home() {
   }
 
   useEffect(() => {
+    rememberHomePage();
     async function init() {
       const ws = await getTargetWorkspace();
       if (ws) {
@@ -127,7 +130,7 @@ export default function Home() {
 
   // Handle paste events when no thread exists yet
   useEffect(() => {
-    if (threadSlug || (!workspace && !canCreateWorkspace(user?.role))) return;
+    if (threadSlug || (!workspace && !canCreateWorkspace(user))) return;
 
     async function handlePaste(e) {
       const files = e.detail?.files;
@@ -151,7 +154,7 @@ export default function Home() {
 
   async function handleDropWithoutWorkspace(acceptedFiles) {
     setDragging(false);
-    if (!canCreateWorkspace(user?.role)) return;
+    if (!canCreateWorkspace(user)) return;
     pendingFilesRef.current = acceptedFiles;
     const draft = currentDraft();
     const ws = await createDefaultWorkspace(t("new-workspace.placeholder"));
@@ -175,7 +178,7 @@ export default function Home() {
     );
   }
 
-  if (!workspace && !canCreateWorkspace(user?.role)) {
+  if (!workspace && !canCreateWorkspace(user)) {
     return <NoWorkspacesAssigned />;
   }
 
@@ -234,7 +237,7 @@ function HomeContent({ workspace, setWorkspace, threadSlug, setThreadSlug }) {
   }, []);
 
   async function submitMessage(message, attachments = []) {
-    if (!message || loading || (!workspace && !canCreateWorkspace(user?.role)))
+    if (!message || loading || (!workspace && !canCreateWorkspace(user)))
       return;
     setLoading(true);
     try {

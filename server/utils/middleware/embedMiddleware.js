@@ -99,8 +99,8 @@ function passesEmbedAccessControl(request, response) {
   return true;
 }
 
-// Access control for the embed history routes (read/invalidate) where the
-// sessionId is a URL param and there is no message body.
+// Access control for the embed history routes (read/invalidate/feedback) where
+// the sessionId is a URL param instead of part of a message body.
 function canAccessHistory(request, response, next) {
   if (!passesEmbedAccessControl(request, response)) return;
 
@@ -131,14 +131,16 @@ async function canRespond(request, response, next) {
       return;
     }
 
-    if (!message?.length || !VALID_CHAT_MODE.includes(embed.chat_mode)) {
+    const isInvalidMessage =
+      typeof message !== "string" || message.trim().length === 0;
+    if (isInvalidMessage || !VALID_CHAT_MODE.includes(embed.chat_mode)) {
       response.status(400).json({
         id: uuidv4(),
         type: "abort",
         textResponse: null,
         sources: [],
         close: true,
-        error: !message?.length
+        error: isInvalidMessage
           ? "Message is empty."
           : `${embed.chat_mode} is not a valid mode.`,
       });

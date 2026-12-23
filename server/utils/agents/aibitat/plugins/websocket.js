@@ -3,7 +3,7 @@ const { Telemetry } = require("../../../../models/telemetry");
 const { v4: uuidv4 } = require("uuid");
 const { safeJsonParse } = require("../../../http");
 const { skillIsAutoApproved } = require("../../../helpers/agents");
-const { ROLES } = require("../../../middleware/multiUserProtected");
+const { PERMISSIONS, userCan } = require("../../../permissions");
 
 /**
  * Toggling an agent's tools mid-session is an admin-only action, mirroring the
@@ -19,25 +19,42 @@ async function userCanToggleTools(userId = null) {
 
   const { User } = require("../../../../models/user");
   const user = await User.get({ id: Number(userId) });
-  return user?.role === ROLES.admin;
+  return userCan(user, PERMISSIONS.agentSkillsManage);
 }
 
 /**
- * Agent follow-ups arrive over the socket rather than the HTTP chat routes, so
- * the 24-hour message limit is checked here before each of the agent's turns.
- * Returns the quota message when the user is over their limit, otherwise null.
- * Single-user mode, admins, and users without a limit always pass.
+ * Agent follow-ups arrive over an already-open socket rather than the HTTP chat
+ * routes, so the checks those routes run on every request are repeated here
+ * before each of the agent's turns (including inline /img commands): the user
+ * must still exist, must not be suspended, must still have access to the
+ * workspace, and must be under their 24-hour message limit.
+ * Returns the reason the turn is rejected, otherwise null.
+ * Single-user mode (no userId) always passes without any lookups.
  * @param {number|null} userId - User id from the agent invocation.
+ * @param {number|null} workspaceId - Workspace id from the agent invocation.
  * @returns {Promise<string|null>}
  */
-async function chatQuotaExceededMessage(userId = null) {
+async function agentTurnRejectionMessage(userId = null, workspaceId = null) {
   if (!userId) return null;
   const { SystemSettings } = require("../../../../models/systemSettings");
   if (!(await SystemSettings.isMultiUserMode())) return null;
 
   const { User } = require("../../../../models/user");
   const user = await User.get({ id: Number(userId) });
-  if (!user || (await User.canSendChat(user))) return null;
+  if (!user) return "User no longer exists.";
+  if (user.suspended) return "User is suspended from system";
+
+  if (workspaceId) {
+    const { Workspace } = require("../../../../models/workspace");
+    const workspace = await Workspace.getWithUser(
+      user,
+      { id: Number(workspaceId) },
+      { includeDocuments: false }
+    );
+    if (!workspace) return "Workspace does not exist.";
+  }
+
+  if (await User.canSendChat(user)) return null;
   return `You have met your maximum 24 hour chat quota of ${user.dailyMessageLimit} chats. Try again later.`;
 }
 
@@ -85,17 +102,27 @@ const WEBSOCKET_BAIL_COMMANDS = [
   "halt",
   "/halt",
   "/reset", // Will not reset but will bail. Powerusers always do this and the LLM responds.
+  "/compact", // Will not compact but will bail. The chat is compacted by the chat request that follows.
 ];
 
 /**
+ * Bail commands that the frontend follows with a chat request for the same
+ * command, which shows its own result in the chat.
+ */
+const SILENT_BAIL_COMMANDS = ["/reset", "/compact"];
+
+/**
  * Tells the frontend the user ended the agent session with a bail command so
- * it can note that in the chat. /reset clears the chat right after, so it gets
- * no notice.
+ * it can note that in the chat. /reset clears the chat right after and
+ * /compact puts its own break in the chat, so they get no notice.
  * @param {object} socket
  * @param {string} command - the feedback the user sent
  */
 function notifySessionExited(socket, command) {
-  if (command === "/reset" || !WEBSOCKET_BAIL_COMMANDS.includes(command))
+  if (
+    SILENT_BAIL_COMMANDS.includes(command) ||
+    !WEBSOCKET_BAIL_COMMANDS.includes(command)
+  )
     return;
   socket.send(JSON.stringify({ type: "agentSessionExited", content: command }));
 }
@@ -115,14 +142,13 @@ function isImageCommand(feedback = "") {
  * resulting card back over the socket. Reuses the same generator and persistence
  * path as the standalone /img chat command so it renders and reloads identically.
  * @param {{aibitat: object, socket: object, message: string}} params
- * @returns {Promise<Array>} generated image attachments to carry into the next agent turn
+ * @returns {Promise<void>}
  */
 async function handleImageCommand({ aibitat, socket, message }) {
   const { generateImage } = require("../../../chats/commands/img");
-  const { generatedImageAttachments } = require("../../../files");
   const { User } = require("../../../../models/user");
   const invocation = aibitat?.handlerProps?.invocation;
-  if (!invocation?.workspace) return [];
+  if (!invocation?.workspace) return;
 
   const user = invocation.user_id
     ? await User.get({ id: invocation.user_id })
@@ -161,8 +187,6 @@ async function handleImageCommand({ aibitat, socket, message }) {
       },
     })
   );
-
-  return generatedImageAttachments(result.outputs);
 }
 
 const websocket = {
@@ -191,6 +215,9 @@ const websocket = {
     return {
       name: this.name,
       setup(aibitat) {
+        const workspaceId =
+          aibitat.handlerProps?.invocation?.workspace_id || null;
+
         aibitat.onError(async (error) => {
           let errorMessage =
             error?.message || "An error occurred while running the agent.";
@@ -521,18 +548,24 @@ const websocket = {
         });
 
         aibitat.onInterrupt(async (node) => {
-          const { feedback, attachments, reasoningEffort, timedOut } =
-            await socket.askForFeedback(socket, node);
+          const {
+            feedback,
+            attachments,
+            reasoningEffort,
+            timedOut,
+            rejection,
+          } = await socket.askForFeedback(socket, node);
           if (WEBSOCKET_BAIL_COMMANDS.includes(feedback)) {
             if (!timedOut) notifySessionExited(socket, feedback);
             socket.close();
             return;
           }
 
-          const quotaMessage = await chatQuotaExceededMessage(userId);
-          if (quotaMessage) {
+          const rejectionMessage =
+            rejection ?? (await agentTurnRejectionMessage(userId, workspaceId));
+          if (rejectionMessage) {
             socket.send(
-              JSON.stringify({ type: "wssFailure", content: quotaMessage })
+              JSON.stringify({ type: "wssFailure", content: rejectionMessage })
             );
             socket.close();
             return;
@@ -542,6 +575,7 @@ const websocket = {
           // apply it before the agent's next turn.
           if (reasoningEffort !== undefined)
             await aibitat.updateReasoningEffort?.(reasoningEffort);
+          await aibitat.reloadChatHistory?.();
           await aibitat.continue(feedback, attachments);
         });
 
@@ -550,7 +584,7 @@ const websocket = {
          *
          * @param socket The content to summarize. // AIbitatWebSocket & { receive: any, echo: any }
          * @param node The chat node // { from: string; to: string }
-         * @returns {{ feedback: string, attachments: Array }} The feedback and any attachments.
+         * @returns {Promise<{ feedback: string, attachments: Array, reasoningEffort?: string|null, timedOut?: boolean, rejection?: string }>} The feedback and any attachments. `rejection` is the reason an inline /img command was refused.
          */
         socket.askForFeedback = (socket, node) => {
           socket.awaitResponse = (question = "waiting...") => {
@@ -558,11 +592,6 @@ const websocket = {
 
             return new Promise(function (resolve) {
               let socketTimeout = null;
-              // Images generated via inline /img commands while awaiting feedback
-              // are carried into the next real reply so the agent sees them as
-              // vision context, mirroring how persisted /img images are re-read
-              // at session start.
-              let pendingImageAttachments = [];
               const armTimeout = () => {
                 clearTimeout(socketTimeout);
                 socketTimeout = setTimeout(() => {
@@ -588,13 +617,29 @@ const websocket = {
                 // inline instead of being sent to the agent as a normal prompt.
                 // The agent session stays paused and awaiting the next message.
                 if (isImageCommand(data.feedback)) {
+                  // /img does not go through the agent's turn, so run the same
+                  // user, workspace and quota checks before generating.
+                  const rejection = await agentTurnRejectionMessage(
+                    userId,
+                    workspaceId
+                  );
+                  if (rejection) {
+                    delete socket.handleFeedback;
+                    clearTimeout(socketTimeout);
+                    resolve({
+                      feedback: data.feedback,
+                      attachments: [],
+                      rejection,
+                    });
+                    return;
+                  }
+
                   armTimeout();
-                  const attachments = await handleImageCommand({
+                  await handleImageCommand({
                     aibitat,
                     socket,
                     message: data.feedback,
                   });
-                  pendingImageAttachments.push(...attachments);
                   return;
                 }
 
@@ -602,10 +647,7 @@ const websocket = {
                 clearTimeout(socketTimeout);
                 resolve({
                   feedback: data.feedback,
-                  attachments: [
-                    ...pendingImageAttachments,
-                    ...(data.attachments || []),
-                  ],
+                  attachments: data.attachments || [],
                   // Undefined when the client did not send one, so the
                   // current effort is kept.
                   reasoningEffort: data.reasoningEffort,

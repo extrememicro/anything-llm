@@ -11,6 +11,7 @@ const {
   grepCommand,
   VALID_COMMANDS,
   chatPrompt,
+  fitChatMessages,
   recentChatHistory,
   sourceIdentifier,
 } = require("./index");
@@ -102,7 +103,6 @@ async function streamChatWithWorkspace(
 
   const VectorDb = getVectorDbClass();
 
-  const messageLimit = workspace?.openAiHistory ?? 20;
   const hasVectorizedSpace = await VectorDb.hasNamespace(workspace.slug);
   const embeddingsCount = await VectorDb.namespaceCount(workspace.slug);
 
@@ -150,10 +150,11 @@ async function streamChatWithWorkspace(
   const {
     rawHistory,
     chatHistory,
+    summary,
     pinnedDocs: prefetchedPinnedDocs,
     parsedFiles: prefetchedParsedFiles,
   } = prefetchedContext ??
-  (await recentChatHistory({ user, workspace, thread, messageLimit }));
+  (await recentChatHistory({ user, workspace, thread }));
 
   // Pinned docs — reuse pre-fetched if available, otherwise fetch with token cap.
   const pinnedDocs =
@@ -286,25 +287,35 @@ async function streamChatWithWorkspace(
       chatId: chat.id,
     });
 
-  // Compress & Assemble message to ensure prompt passes token limit with room for response
-  // and build system messages based on inputs and history.
+  // Build the messages for the LLM. When the prompt would not leave room for
+  // a response the chat is compacted, or its oldest history is dropped.
   // Reuse the system prompt from routing pre-fetch when available.
   const systemPrompt =
     prefetchedContext?.systemPrompt ??
     (await chatPrompt(workspace, user, {
       prompt: updatedMessage,
       rawHistory,
+      summary,
     }));
-  const messages = await LLMConnector.compressMessages(
-    {
+  const messages = await fitChatMessages({
+    LLMConnector,
+    workspace,
+    user,
+    thread,
+    promptArgs: {
       systemPrompt,
       userPrompt: updatedMessage,
       contextTexts,
       chatHistory,
       attachments,
     },
-    rawHistory
-  );
+    rawHistory,
+    chatPromptOptions: { prompt: updatedMessage },
+    response,
+    uuid,
+  });
+  // The client stopped the request while the chat was being compacted.
+  if (!messages) return;
 
   const reasoningEffort = await resolveReasoningEffort(
     LLMConnector,

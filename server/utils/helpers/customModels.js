@@ -127,7 +127,7 @@ async function getCustomModels(
     case "novita":
       return await getNovitaModels();
     case "cometapi":
-      return await getCometApiModels();
+      return await getCometApiModels(apiKey);
     case "xai":
       return await getXAIModels(apiKey);
     case "nvidia-nim":
@@ -321,6 +321,7 @@ async function openAiModels(apiKey = null) {
 
 async function openAiSttModels(apiKey = null) {
   const fallback = [
+    { id: "gpt-transcribe", name: "gpt-transcribe", organization: "OpenAi" },
     { id: "whisper-1", name: "whisper-1", organization: "OpenAi" },
     {
       id: "gpt-4o-transcribe",
@@ -350,13 +351,14 @@ async function openAiSttModels(apiKey = null) {
   if (!allModels) return { models: fallback, error: null };
 
   // The /v1/models response has no category/type field, so we filter by id.
-  // Realtime variants use a separate WebSocket API and are not compatible
+  // Realtime and live variants use a separate streaming API and are not compatible
   // with the audio.transcriptions.create endpoint we use server-side.
   const models = allModels
     .filter(
       (m) =>
         (m.id.includes("whisper") || m.id.includes("transcribe")) &&
-        !m.id.includes("realtime")
+        !m.id.includes("realtime") &&
+        !m.id.includes("live")
     )
     .map((m) => ({ ...m, name: m.id, organization: "OpenAi" }));
 
@@ -649,8 +651,12 @@ async function getNovitaModels() {
   return { models, error: null };
 }
 
-async function getCometApiModels() {
-  const knownModels = await fetchCometApiModels();
+async function getCometApiModels(_apiKey = null) {
+  const apiKey =
+    _apiKey === true
+      ? process.env.COMETAPI_LLM_API_KEY
+      : _apiKey || process.env.COMETAPI_LLM_API_KEY || null;
+  const knownModels = await fetchCometApiModels(apiKey);
   if (!Object.keys(knownModels).length === 0)
     return { models: [], error: null };
   const models = Object.values(knownModels).map((model) => {

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
 import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -11,10 +12,7 @@ import DocumentSettings from "./Documents";
 import DataConnectors from "./DataConnectors";
 import { EmbeddingProgressProvider } from "@/EmbeddingProgressContext";
 import { useModalEscape } from "@/hooks/useModalEscape";
-import {
-  canManageWorkspace,
-  canManageWorkspaceDocuments,
-} from "@/utils/workspacePermissions";
+import { canManageWorkspaceDocuments } from "@/utils/workspacePermissions";
 
 const noop = () => {};
 const ManageWorkspace = ({ hideModal = noop, providedSlug = null }) => {
@@ -83,7 +81,7 @@ const ManageWorkspace = ({ hideModal = noop, providedSlug = null }) => {
             </button>
           </div>
 
-          {canManageWorkspace(user) && (
+          {userCan(user, PERMISSIONS.documentsManage) && (
             <ModalTabSwitcher
               selectedTab={selectedTab}
               setSelectedTab={setSelectedTab}

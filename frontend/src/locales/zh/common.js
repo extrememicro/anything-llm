@@ -110,6 +110,7 @@ const TRANSLATIONS = {
     "scheduled-jobs": "计划好的任务",
     "model-router": "型号路由器",
     "image-generation": "图像生成",
+    roles: "角色",
   },
   login: {
     "multi-user": {
@@ -233,11 +234,6 @@ const TRANSLATIONS = {
         title: "代理",
       },
     },
-    history: {
-      title: "聊天历史记录",
-      "desc-start": "将包含在响应的短期记忆中的先前聊天的数量。",
-      recommend: "推荐 20。",
-    },
     prompt: {
       title: "系统提示词",
       description:
@@ -288,6 +284,18 @@ const TRANSLATIONS = {
       "回复已达到最大输出 token 限制。增加模型的最大输出 token 数量，以便生成更长的回复。",
     no_response: "模型未能响应。",
     agent_session_exited: "你已结束智能体会话。",
+    history_overflow: {
+      title: "上下文管理",
+      description: "当聊天内容超出模型的上下文窗口时，系统如何处理。",
+      compact: {
+        title: "总结较早的消息（推荐）",
+        description: "较早的消息将被摘要取代，与 /compact 的效果相同。",
+      },
+      prune: {
+        title: "丢弃最早的消息",
+        description: "最早的消息不会提供给模型，也不会生成总结。",
+      },
+    },
   },
   "vector-workspace": {
     identifier: "向量数据库标识符",
@@ -332,10 +340,24 @@ const TRANSLATIONS = {
       wait: "-- 等待模型 --",
     },
     skill: {
-      rag: {
-        title: "检索增强生成和长期记忆",
+      contextSearch: {
+        title: "上下文搜索",
         description:
-          '允许代理利用你的本地文档来回答查询，或要求代理"记住"长期记忆检索的内容片段。',
+          "允许代理搜索已嵌入的文档和回忆以帮助回答查询，并在您要求时保存新的回忆。",
+        skills: {
+          "search-documents": {
+            title: "已嵌入的文档",
+            description: "搜索工作空间中已嵌入的文档",
+          },
+          "search-memories": {
+            title: "回忆",
+            description: "搜索您的全球回忆和工作空间回忆",
+          },
+          "save-memory": {
+            title: "保存回忆",
+            description: "当您要求代理记住某事时，保存一条工作空间回忆",
+          },
+        },
       },
       view: {
         title: "查看和总结文档",
@@ -445,7 +467,7 @@ const TRANSLATIONS = {
       gmail: {
         title: "Gmail 连接器",
         description:
-          "让您的代理能够与Gmail互动：搜索邮件、阅读邮件线程、撰写草稿、发送邮件以及管理您的收件箱。请参考相关文档。",
+          "让您的代理能够与Gmail互动：搜索邮件、阅读邮件线程、撰写草稿、发送邮件以及管理您的收件箱。请参考<a>相关文档</a>。",
         multiUserWarning:
           "为了安全原因，在多用户模式下无法使用 Gmail 集成功能。请先禁用多用户模式，然后才能使用此功能。",
         configuration: "Gmail 设置",
@@ -557,7 +579,7 @@ const TRANSLATIONS = {
       outlook: {
         title: "Outlook 连接器",
         description:
-          "让您的代理通过 Microsoft Graph API 与 Microsoft Outlook 交互——搜索邮件、阅读邮件线程、撰写草稿、发送邮件以及管理您的收件箱。请查阅相关文档。",
+          "让您的代理通过 Microsoft Graph API 与 Microsoft Outlook 交互——搜索邮件、阅读邮件线程、撰写草稿、发送邮件以及管理您的收件箱。请查阅<a>相关文档</a>。",
         multiUserWarning:
           "由于安全原因，在多用户模式下无法使用 Outlook 集成功能。请先关闭多用户模式，然后再使用此功能。",
         configuration: "Outlook 设置",
@@ -648,7 +670,7 @@ const TRANSLATIONS = {
       googleCalendar: {
         title: "Google 日历连接器",
         description:
-          "让您的代理能够与 Google 日历互动：查看日历、获取活动、创建和更新活动，以及管理确认回复。请参考相关文档。",
+          "让您的代理能够与 Google 日历互动：查看日历、获取活动、创建和更新活动，以及管理确认回复。请参考<a>相关文档</a>。",
         multiUserWarning:
           "由于安全原因，在多用户模式下无法使用 Google 日历集成功能。请先禁用多用户模式，然后再使用此功能。",
         configuration: "谷歌日历配置",
@@ -731,6 +753,8 @@ const TRANSLATIONS = {
         title: "生成图像",
         description:
           "允许代理使用您配置的图像生成提供商，从聊天内容中生成图片，或编辑与对话相关的图片。",
+        noProvider:
+          "尚未设置图像生成提供商，因此代理使用此技能时将会失败。请先<a>设置提供商</a>。",
       },
     },
     mcp: {
@@ -930,6 +954,33 @@ const TRANSLATIONS = {
         placeholder: "生产环境集成",
         helper: "可选。使用一个易于识别的名称，以便之后识别此密钥。",
       },
+      editTitle: "编辑 API 密钥权限范围",
+      save: "保存",
+      scope: {
+        label: "权限范围",
+        helper: {
+          full: "可以访问和管理此实例上的所有内容。",
+          chat: "在工作区和对话线程中聊天、创建新线程并查看聊天记录。",
+          workspace:
+            "更新或删除工作区及其已嵌入的文档和对话线程。聊天需要“聊天”权限。",
+          documents:
+            "在共享文档库中上传、查看和整理文档。限定于特定工作区的密钥只能上传到这些工作区。",
+          openai:
+            "使用 OpenAI 兼容的接口，包括在密钥的工作区中使用 Chat completions。",
+          embeds: "管理嵌入式对话并查看其聊天记录。",
+          mcp: "列出、启动、停止和移除 MCP 服务器，并启用或禁用其工具。添加或编辑服务器需要“完全访问”。",
+          users: "管理用户、邀请和工作区成员。无法创建或修改管理员。",
+          sso: "签发可以任意用户（包括管理员）身份登录的令牌。请将此密钥视为完全访问密钥。",
+        },
+      },
+      workspaces: {
+        label: "仅限特定工作区",
+        placeholder: "选择工作区",
+        empty: "未找到工作区",
+        helper: "未限定时，密钥的权限范围适用于所有工作区。",
+        instanceWide:
+          "以下权限范围作用于整个实例，不受所选工作区的限制：{{scopes}}",
+      },
     },
     row: {
       copy: "复制 API 密钥",
@@ -937,12 +988,27 @@ const TRANSLATIONS = {
       unnamed: "--",
       deleteConfirm:
         "确定要停用此 API 密钥吗？\n停用后将无法再使用。\n\n此操作不可撤销。",
+      edit: "编辑权限范围",
+      noScopes: "无权限范围",
+      noWorkspaces: "无工作区",
     },
     table: {
       name: "名称",
       key: "API 密钥",
       by: "创建者",
       created: "创建时间",
+      scope: "权限范围",
+    },
+    scopes: {
+      full: "完全访问",
+      chat: "聊天",
+      workspace: "工作区",
+      documents: "文档",
+      openai: "OpenAI 兼容",
+      embeds: "嵌入式对话",
+      mcp: "MCP 服务器",
+      users: "用户",
+      sso: "SSO",
     },
   },
   llm: {
@@ -1035,6 +1101,7 @@ const TRANSLATIONS = {
       message: "消息",
       response: "响应",
       at: "发送时间",
+      feedback: "反馈",
     },
   },
   event: {
@@ -1271,6 +1338,25 @@ const TRANSLATIONS = {
     },
   },
   chat_window: {
+    preset_compact_description: "总结此聊天，以释放其上下文窗口。",
+    compaction: {
+      compact_chat: "总结聊天内容，以释放上下文空间",
+      summarized: "聊天已总结",
+      tokens: "~{{tokens}} 令牌",
+      summarizing: "正在总结聊天...",
+      summarizing_step: "正在总结聊天记录（{{step}}/{{steps}}）...",
+      title: "聊天总结",
+      description: "上方的消息仍会显示，但模型将使用此摘要代替这些消息。",
+      chats_summarized: "已总结的聊天",
+      tokens_saved: "节省的令牌",
+      before: "之前",
+      after: "之后",
+      stopped: "总结已停止。您的聊天未被更改。",
+      failed: "无法总结该聊天。",
+    },
+    loading_chat_history: "正在加载聊天记录...",
+    loading_chat_recalling: "正在回顾我们的对话...",
+    loading_chat_remembering: "正在回想我们聊过的内容...",
     send_message: "发送消息",
     attach_file: "向此对话附加文件",
     text_size: "更改文字大小。",
@@ -1393,16 +1479,10 @@ const TRANSLATIONS = {
     sub_skills: "基本技能",
     memories: {
       title: "回忆",
-      empty:
-        "目前还没有任何记忆。当您与聊天机器人进行更多互动时，记忆会逐渐填充。",
+      empty: "目前还没有任何回忆。请让代理记住某些内容，或者",
       empty_cta: "创建一个新的记忆",
       tab_workspace: "工作空间",
       tab_global: "全球",
-      toggle: {
-        label: "启用个性化设置",
-        description:
-          "让你的助手能够回忆起与你或这个工作场所相关的事实，并在对话中使用这些信息。",
-      },
       auto_extraction: {
         label: "自动回忆",
         description: "让您的助手在后台自动创建回忆。",
@@ -1443,6 +1523,21 @@ const TRANSLATIONS = {
       description: "您即将退出此对话，这将阻止模型生成回复，并且无法恢复。",
       cancel: "取消",
       confirm: "继续",
+    },
+    context_window: {
+      title: "上下文窗口",
+      usage: "{{used}} / {{window}} 令牌",
+      estimates: "令牌数为估算值。",
+      parts: {
+        system: "系统提示",
+        tools: "工具定义",
+        chat: "聊天消息",
+        files: "文件和文档",
+        other: "其他（工具和搜索结果、记忆）",
+      },
+      attached_files: "附加文件 ({{count}})",
+      tokens: "{{tokens}} 令牌",
+      no_files: "未附加任何文件",
     },
   },
   profile_settings: {
@@ -1993,6 +2088,169 @@ const TRANSLATIONS = {
       heading: "正在生成您的图像…",
       description: "这可能需要一些时间。一旦准备好，它就会在这里显示出来。",
       aborted: "图像生成已终止。",
+    },
+  },
+  roles: {
+    title: "角色",
+    description:
+      "每个用户都有一个角色。内置角色无法修改。自定义角色可以在其用户所加入的工作区中聊天，并拥有您选择的权限。只有管理员可以管理角色。删除自定义角色后，其用户将恢复为默认角色。",
+    "new-role": "新建角色",
+    table: {
+      role: "角色",
+      permissions: "权限",
+      users: "用户",
+    },
+    "built-in": "内置",
+    "chat-only": "仅聊天。",
+    edit: "编辑",
+    delete: "删除",
+    "delete-confirm": "确定要删除角色 {{role}} 吗？",
+    "delete-users-note": "拥有此角色的用户：{{count}}。他们将变为默认用户。",
+    "delete-irreversible": "此操作不可撤销。",
+    deleted: "角色已删除。",
+    builtin: {
+      admin: {
+        label: "管理员",
+        summary: "可以查看并执行系统中的所有操作。",
+      },
+      manager: {
+        label: "经理",
+        summary:
+          "拥有所有工作区和用户权限。无法修改 LLM、向量数据库、嵌入器或其他连接。",
+      },
+      default: {
+        label: "默认",
+        summary: "只能在被添加到的工作区中发送聊天，并可附加文件。",
+      },
+    },
+    modal: {
+      "create-title": "创建角色",
+      "edit-title": "编辑角色 {{role}}",
+      name: "角色名称",
+      "name-placeholder": "文档上传者",
+      permissions: "权限",
+      "permissions-hint":
+        "拥有此角色的用户始终可以在其所加入的工作区中聊天。请选择他们还可以执行的其他操作。",
+      error: "错误：{{error}}",
+      cancel: "取消",
+      save: "保存角色",
+      create: "创建角色",
+    },
+    hint: {
+      title: "权限",
+      chat: "可以在其所加入的工作区中发送聊天。",
+      "no-providers": "无法修改 LLM、向量数据库、嵌入器或其他连接。",
+    },
+    groups: {
+      workspace: {
+        title: "工作区和用户",
+        description: "经理拥有以上所有权限。默认用户只能在聊天中附加文件。",
+      },
+      system: {
+        title: "系统管理",
+        description: "默认只有管理员拥有这些权限。请谨慎授予。",
+      },
+    },
+    permission: {
+      workspacesViewAll: {
+        title: "访问所有工作区",
+        description:
+          "无需加入即可打开每个工作区。没有此权限时，该角色只能访问用户所属的工作区，其其他工作区权限也仅在这些工作区中生效。",
+      },
+      workspacesCreate: {
+        title: "创建工作区",
+        description: "创建新工作区。创建者将成为成员。",
+      },
+      workspacesManage: {
+        title: "管理工作区设置",
+        description:
+          "更改工作区的设置和提示词、重置其向量数据库或删除该工作区。",
+      },
+      workspacesMembers: {
+        title: "管理工作区成员",
+        description: "选择哪些用户属于某个工作区。",
+      },
+      documentsAttach: {
+        title: "在聊天中附加文件",
+        description:
+          "在聊天中附加文件和图片。它们仅用于该聊天，不会添加到工作区的文档中。默认用户拥有此权限。",
+      },
+      documentsManage: {
+        title: "管理工作区文档",
+        description:
+          "将文档上传并嵌入到工作区的知识库中、删除文档，并使用数据连接器。文档库是共享的，因此此角色可以看到实例上所有已上传的文档。",
+      },
+      usersManage: {
+        title: "管理用户",
+        description:
+          "创建、编辑、暂停和删除用户。他们只能分配权限不超过自身的角色，并且不能操作管理员。",
+      },
+      invitesManage: {
+        title: "管理邀请",
+        description: "创建和停用邀请链接。",
+      },
+      chatsViewAll: {
+        title: "查看所有聊天",
+        description: "查看、导出和删除所有用户的聊天。",
+      },
+      customizationManage: {
+        title: "自定义实例",
+        description: "更改实例的名称、徽标、页脚链接及其他外观设置。",
+      },
+      browserExtensionManage: {
+        title: "使用浏览器扩展",
+        description: "创建并使用浏览器扩展 API 密钥。",
+      },
+      localModelsManage: {
+        title: "管理内置模型",
+        description: "在已启用内置 LLM 引擎的情况下，下载和删除其模型。",
+      },
+      aiProvidersManage: {
+        title: "管理 AI 提供商",
+        description:
+          "更改 LLM、向量数据库、嵌入器、文本分割、图像生成、语音和转录设置，以及模型路由器。",
+        warning:
+          "此设置决定实例上每个聊天和文档的发送位置，并会暴露提供商设置。",
+      },
+      defaultSystemPromptManage: {
+        title: "管理默认系统提示词",
+        description: "更改新工作区默认使用的系统提示词。",
+      },
+      promptVariablesManage: {
+        title: "管理系统提示词变量",
+        description: "创建、编辑和删除系统提示词变量。",
+      },
+      agentSkillsManage: {
+        title: "管理代理技能",
+        description:
+          "为实例开启或关闭代理技能并进行配置，同时管理代理流程、MCP 服务器和导入的技能。",
+        warning:
+          "MCP 服务器和导入的技能会在服务器上运行代码，因此这接近管理员权限。",
+      },
+      communityHubManage: {
+        title: "使用 Community Hub",
+        description: "将实例连接到 Community Hub，并导入或发布项目。",
+        warning: "导入的代理技能会在服务器上运行代码。",
+      },
+      embedsManage: {
+        title: "管理嵌入式对话",
+        description:
+          "为任意工作区创建、编辑和删除嵌入式对话小组件，并查看和导出其对话。",
+      },
+      eventLogsManage: {
+        title: "查看事件日志",
+        description: "查看并清除实例的事件日志。",
+      },
+      apiKeysManage: {
+        title: "管理开发者API密钥",
+        description: "创建和删除开发者API密钥。",
+        warning: "开发者API密钥可以执行管理员的所有操作，包括创建管理员。",
+      },
+      mobileManage: {
+        title: "管理 AnythingLLM Mobile",
+        description:
+          "配对和移除 AnythingLLM Mobile 设备。已配对的设备以配对它的用户身份运行。",
+      },
     },
   },
 };

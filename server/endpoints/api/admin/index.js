@@ -7,6 +7,7 @@ const { WorkspaceChats } = require("../../../models/workspaceChats");
 const { WorkspaceUser } = require("../../../models/workspaceUsers");
 const { canModifyAdmin } = require("../../../utils/helpers/admin");
 const { multiUserMode, reqBody, toBoundedInt } = require("../../../utils/http");
+const { canKeyIssueInvite } = require("../../../utils/middleware/apiKeyScopes");
 const { validApiKey } = require("../../../utils/middleware/validApiKey");
 
 function apiAdminEndpoints(app) {
@@ -192,13 +193,8 @@ function apiAdminEndpoints(app) {
         return;
       }
 
-      const { id } = request.params;
       const updates = reqBody(request);
-      const user = await User.get({ id: Number(id) });
-      if (!user) {
-        response.status(200).json({ success: false, error: "User not found." });
-        return;
-      }
+      const user = response.locals.targetUser;
 
       const validAdminRoleModification = await canModifyAdmin(user, updates);
 
@@ -258,8 +254,7 @@ function apiAdminEndpoints(app) {
           return;
         }
 
-        const { id } = request.params;
-        const user = await User.get({ id: Number(id) });
+        const user = response.locals.targetUser;
         await User.delete({ id: user.id });
         await EventLogs.logEvent("api_user_deleted", {
           userName: user.username,
@@ -311,6 +306,9 @@ function apiAdminEndpoints(app) {
       }
 
       const invites = await Invite.whereWithUsers();
+      const { apiKey } = response.locals;
+      for (const invite of invites)
+        if (!(await canKeyIssueInvite(apiKey, invite))) invite.code = null;
       response.status(200).json({ invites });
     } catch (e) {
       console.error(e);
@@ -419,7 +417,11 @@ function apiAdminEndpoints(app) {
 
         const { id } = request.params;
         const parsedId = Number(id);
-        if (isNaN(parsedId)) {
+        if (
+          !/^\d+$/.test(id) ||
+          !Number.isSafeInteger(parsedId) ||
+          parsedId <= 0
+        ) {
           response
             .status(400)
             .json({ success: false, error: "Invalid invite id" });
@@ -487,8 +489,9 @@ function apiAdminEndpoints(app) {
           return;
         }
 
-        const workspaceId = request.params.workspaceId;
-        const users = await Workspace.workspaceUsers(workspaceId);
+        const users = await Workspace.workspaceUsers(
+          response.locals.workspace.id
+        );
 
         response.status(200).json({ users });
       } catch (e) {
@@ -551,10 +554,9 @@ function apiAdminEndpoints(app) {
           return;
         }
 
-        const { workspaceId } = request.params;
         const { userIds } = reqBody(request);
         const { success, error } = await Workspace.updateUsers(
-          workspaceId,
+          response.locals.workspace.id,
           userIds
         );
         response.status(200).json({ success, error });
@@ -622,20 +624,11 @@ function apiAdminEndpoints(app) {
           return;
         }
 
-        const { workspaceSlug } = request.params;
         const { userIds: _uids, reset = false } = reqBody(request);
         const userIds = (
           await User.where({ id: { in: _uids.map(Number) } })
         ).map((user) => user.id);
-        const workspace = await Workspace.get({ slug: String(workspaceSlug) });
-        if (!workspace) {
-          response.status(404).json({
-            success: false,
-            error: `Workspace ${workspaceSlug} not found`,
-            users: [],
-          });
-          return;
-        }
+        const { workspace } = response.locals;
 
         const workspaceUsers = await Workspace.workspaceUsers(workspace.id);
 

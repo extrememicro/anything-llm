@@ -1,4 +1,5 @@
 const { NativeEmbedder } = require("../../EmbeddingEngines/native");
+const { MODEL_MAP } = require("../modelMap");
 const {
   LLMPerformanceMonitor,
 } = require("../../helpers/chat/LLMPerformanceMonitor");
@@ -30,11 +31,6 @@ class MistralLLM {
     );
     this.model =
       modelPreference || process.env.MISTRAL_MODEL_PREF || "mistral-tiny";
-    this.limits = {
-      history: this.promptWindowLimit() * 0.15,
-      system: this.promptWindowLimit() * 0.15,
-      user: this.promptWindowLimit() * 0.7,
-    };
 
     this.embedder = embedder ?? new NativeEmbedder();
     this.log("Initialized with model:", this.model);
@@ -60,12 +56,12 @@ class MistralLLM {
     return "streamGetChatCompletion" in this;
   }
 
-  static promptWindowLimit() {
-    return 32000;
+  static promptWindowLimit(modelName) {
+    return MODEL_MAP.get("mistral", modelName) ?? 32000;
   }
 
   promptWindowLimit() {
-    return 32000;
+    return MistralLLM.promptWindowLimit(this.model);
   }
 
   async isValidChatCompletionModel(_modelName = "") {
@@ -263,10 +259,9 @@ class MistralLLM {
     return await this.embedder.embedChunks(textChunks);
   }
 
-  async compressMessages(promptArgs = {}, rawHistory = []) {
-    const { messageArrayCompressor } = require("../../helpers/chat");
-    const messageArray = this.constructPrompt(promptArgs);
-    return await messageArrayCompressor(this, messageArray, rawHistory);
+  async compressMessages(promptArgs = {}) {
+    const { messageHistoryManager } = require("../../helpers/chat");
+    return messageHistoryManager(this, promptArgs);
   }
 }
 

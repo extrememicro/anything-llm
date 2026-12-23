@@ -20,6 +20,15 @@ function messageToSpeech(message = "") {
   text = text.replace(/`([^`]*)`/g, "$1");
 
   // Images are dropped, links keep their label
+  text = text.replace(
+    /!\[[^\]]*\]\((?:[^()\r\n\u2028\u2029]|\([^()\r\n\u2028\u2029]*\))*\)/g,
+    " "
+  );
+  text = text.replace(
+    /\[([^\]]+)\]\((?:[^()\r\n\u2028\u2029]|\([^()\r\n\u2028\u2029]*\))*\)/g,
+    "$1"
+  );
+  // Catch-all for destinations the balanced pass skips (deeper nesting, unbalanced parens): strip up to the first ")".
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   text = text.replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, "");
@@ -48,8 +57,9 @@ function messageToSpeech(message = "") {
   text = text.replace(/^\s*\|?\s*[:\-\s|]+\|[:\-\s|]+\s*$/gm, "");
   text = text.replace(/\|/g, ", ");
 
-  // HTML tags
-  text = text.replace(/<\/?[^>]+>/g, " ");
+  // HTML tags and comments. A tag starts with a letter, so "x < 5 and y > 3"
+  // is read whole.
+  text = text.replace(/<(?:\/?[a-z]|!)[^>]*>/gi, " ");
 
   // Emoji and their modifiers, keeping the ©, ® and ™ signs
   text = text.replace(

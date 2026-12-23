@@ -8,6 +8,7 @@ const {
   writeResponseChunk,
   clientAbortedHandler,
   extractReasoningContent,
+  mergeTrailingUsageChunk,
 } = require("../../helpers/chat/responses");
 const { v4: uuidv4 } = require("uuid");
 const { toValidNumber } = require("../../http");
@@ -45,11 +46,6 @@ class GenericOpenAiLLM {
       : 1024;
     if (!this.model)
       throw new Error("GenericOpenAI must have a valid model set.");
-    this.limits = {
-      history: this.promptWindowLimit() * 0.15,
-      system: this.promptWindowLimit() * 0.15,
-      user: this.promptWindowLimit() * 0.7,
-    };
 
     this.embedder = embedder ?? new NativeEmbedder();
     this.log(`Inference API: ${this.basePath} Model: ${this.model}`);
@@ -327,7 +323,10 @@ class GenericOpenAiLLM {
       response.on("close", handleAbort);
 
       try {
-        for await (const chunk of stream) {
+        const chunks = this.#includeStreamOptionsUsage().stream_options
+          ? mergeTrailingUsageChunk(stream)
+          : stream;
+        for await (const chunk of chunks) {
           const message = chunk?.choices?.[0];
           const token = message?.delta?.content;
           const reasoningToken = extractReasoningContent(message?.delta);
@@ -349,6 +348,7 @@ class GenericOpenAiLLM {
 
           // Reasoning models will always return the reasoning text before the token text.
           if (reasoningToken) {
+            if (!hasUsageMetrics) usage.completion_tokens++;
             // If the reasoning text is empty (''), we need to initialize it
             // and send the first chunk of reasoning text.
             if (reasoningText.length === 0) {
@@ -520,10 +520,9 @@ class GenericOpenAiLLM {
     return await this.embedder.embedChunks(textChunks);
   }
 
-  async compressMessages(promptArgs = {}, rawHistory = []) {
-    const { messageArrayCompressor } = require("../../helpers/chat");
-    const messageArray = this.constructPrompt(promptArgs);
-    return await messageArrayCompressor(this, messageArray, rawHistory);
+  async compressMessages(promptArgs = {}) {
+    const { messageHistoryManager } = require("../../helpers/chat");
+    return messageHistoryManager(this, promptArgs);
   }
 }
 

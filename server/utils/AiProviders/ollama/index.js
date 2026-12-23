@@ -42,8 +42,7 @@ class OllamaAILLM {
     });
     this.embedder = embedder ?? new NativeEmbedder();
 
-    // Limits are resolved in assertModelContextLimits; start the lookup now.
-    this.limits = null;
+    // The context window is resolved in assertModelContextLimits; start the lookup now.
     OllamaAILLM.contextWindows.ensure(this.model);
     this.#log(`initialized with model: ${this.model}`);
   }
@@ -57,13 +56,7 @@ class OllamaAILLM {
   }
 
   async assertModelContextLimits() {
-    if (this.limits !== null) return;
     await OllamaAILLM.contextWindows.ensure(this.model);
-    this.limits = {
-      history: this.promptWindowLimit() * 0.15,
-      system: this.promptWindowLimit() * 0.15,
-      user: this.promptWindowLimit() * 0.7,
-    };
     this.#log(
       `model ${this.model} is using a max context window of ${this.promptWindowLimit()}/${OllamaAILLM.maxContextWindow(this.model)} tokens.`
     );
@@ -261,6 +254,27 @@ class OllamaAILLM {
    * @param {{attachments: import("../../helpers").Attachment[]}} param0
    * @returns
    */
+  /**
+   * Removes the `<think>` reasoning saved inline with earlier assistant replies.
+   * Models that mark reasoning with their own tokens (ex: Gemma 4) copy replayed
+   * tags and write their answer inside a fake trace instead of their real one.
+   * An unclosed `<think>` is removed through the end of the message.
+   * @param {Array<{role: string, content: any}>} messages
+   * @returns {Array<{role: string, content: any}>}
+   */
+  static stripHistoryReasoning(messages = []) {
+    return messages.map((message) => {
+      if (message?.role !== "assistant" || typeof message.content !== "string")
+        return message;
+      return {
+        ...message,
+        content: message.content
+          .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+          .trim(),
+      };
+    });
+  }
+
   constructPrompt({
     systemPrompt = "",
     contextTexts = [],
@@ -274,7 +288,11 @@ class OllamaAILLM {
     };
     return [
       prompt,
-      ...formatChatHistory(chatHistory, this.#generateContent, "spread"),
+      ...formatChatHistory(
+        OllamaAILLM.stripHistoryReasoning(chatHistory),
+        this.#generateContent,
+        "spread"
+      ),
       {
         role: "user",
         ...this.#generateContent({ userPrompt, attachments }),
@@ -534,11 +552,10 @@ class OllamaAILLM {
     return await this.embedder.embedChunks(textChunks);
   }
 
-  async compressMessages(promptArgs = {}, rawHistory = []) {
+  async compressMessages(promptArgs = {}) {
     await this.assertModelContextLimits();
-    const { messageArrayCompressor } = require("../../helpers/chat");
-    const messageArray = this.constructPrompt(promptArgs);
-    return await messageArrayCompressor(this, messageArray, rawHistory);
+    const { messageHistoryManager } = require("../../helpers/chat");
+    return messageHistoryManager(this, promptArgs);
   }
 }
 

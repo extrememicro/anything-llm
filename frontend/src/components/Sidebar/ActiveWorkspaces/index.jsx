@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
 import * as Skeleton from "react-loading-skeleton";
 import "react-loading-skeleton/dist/skeleton.css";
 import Workspace from "@/models/workspace";
@@ -14,10 +15,8 @@ import { DragDropContext, Droppable, Draggable } from "react-beautiful-dnd";
 import showToast from "@/utils/toast";
 import { LAST_VISITED_WORKSPACE } from "@/utils/constants";
 import { safeJsonParse } from "@/utils/request";
-import {
-  canManageWorkspace,
-  canManageWorkspaceDocuments,
-} from "@/utils/workspacePermissions";
+import { canManageWorkspaceDocuments } from "@/utils/workspacePermissions";
+import { workspaceReturnPath } from "@/utils/lastWorkspaceThread";
 
 export const REFETCH_WORKSPACES_EVENT = "refetchWorkspaces";
 
@@ -168,36 +167,54 @@ export default function ActiveWorkspaces() {
                                 </p>
                               </div>
                             </div>
-                            {canManageWorkspaceDocuments(user) && (
+                            {(canManageWorkspaceDocuments(user) ||
+                              userCan(
+                                user,
+                                PERMISSIONS.workspacesManage,
+                                PERMISSIONS.workspacesMembers
+                              )) && (
                               <div
                                 className={`flex items-center gap-x-[2px] transition-opacity duration-200 ${isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                               >
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    setSelectedWs(workspace);
-                                    showModal();
-                                  }}
-                                  data-tooltip-id="upload-workspace"
-                                  data-tooltip-content="Upload documents to this workspace for RAG indexing"
-                                  className={`group/upload border-none rounded-md flex items-center justify-center ml-auto p-[2px] ${isActive ? "hover:bg-zinc-500 light:hover:bg-sky-800/30" : "hover:bg-zinc-500 light:hover:bg-slate-400"}`}
-                                >
-                                  <UploadSimple
-                                    className={`h-[20px] w-[20px] ${isActive ? "text-zinc-400 hover:text-white light:text-blue-700 light:group-hover/upload:text-blue-900" : "text-zinc-400 hover:text-white light:text-slate-600 light:group-hover/upload:text-slate-950"}`}
-                                  />
-                                </button>
-                                {canManageWorkspace(user) && (
+                                {canManageWorkspaceDocuments(user) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      setSelectedWs(workspace);
+                                      showModal();
+                                    }}
+                                    data-tooltip-id="upload-workspace"
+                                    data-tooltip-content="Upload documents to this workspace for RAG indexing"
+                                    className={`group/upload border-none rounded-md flex items-center justify-center ml-auto p-[2px] ${isActive ? "hover:bg-zinc-500 light:hover:bg-sky-800/30" : "hover:bg-zinc-500 light:hover:bg-slate-400"}`}
+                                  >
+                                    <UploadSimple
+                                      className={`h-[20px] w-[20px] ${isActive ? "text-zinc-400 hover:text-white light:text-blue-700 light:group-hover/upload:text-blue-900" : "text-zinc-400 hover:text-white light:text-slate-600 light:group-hover/upload:text-slate-950"}`}
+                                    />
+                                  </button>
+                                )}
+                                {userCan(
+                                  user,
+                                  PERMISSIONS.workspacesManage,
+                                  PERMISSIONS.workspacesMembers
+                                ) && (
                                   <button
                                     onClick={(e) => {
                                       e.preventDefault();
                                       e.stopPropagation();
                                       navigate(
                                         isInWorkspaceSettings
-                                          ? paths.workspace.chat(workspace.slug)
-                                          : paths.workspace.settings.generalAppearance(
-                                              workspace.slug
-                                            )
+                                          ? workspaceReturnPath(workspace.slug)
+                                          : userCan(
+                                                user,
+                                                PERMISSIONS.workspacesManage
+                                              )
+                                            ? paths.workspace.settings.generalAppearance(
+                                                workspace.slug
+                                              )
+                                            : paths.workspace.settings.members(
+                                                workspace.slug
+                                              )
                                       );
                                     }}
                                     className={`group/gear rounded-md flex items-center justify-center ml-auto p-[2px] ${isActive ? "hover:bg-zinc-500 light:hover:bg-sky-800/30" : "hover:bg-zinc-500 light:hover:bg-slate-400"}`}

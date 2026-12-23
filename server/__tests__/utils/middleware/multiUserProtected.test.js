@@ -1,3 +1,6 @@
+jest.mock("../../../utils/prisma", () => ({
+  roles: { findFirst: jest.fn(async () => null) },
+}));
 jest.mock("../../../models/systemSettings", () => ({
   SystemSettings: { isMultiUserMode: jest.fn() },
 }));
@@ -15,6 +18,7 @@ const { userFromSession } = require("../../../utils/http");
 const {
   ROLES,
   flexUserRoleValid,
+  flexCollaboratorDocumentsValid,
 } = require("../../../utils/middleware/multiUserProtected");
 const {
   validWorkspaceSlug,
@@ -29,9 +33,9 @@ function responseFor(role) {
 }
 
 describe("collaborator role", () => {
-  test("is a valid first-class user role", () => {
+  test("is a valid first-class user role", async () => {
     expect(User.validations.role(ROLES.colaborador)).toBe("colaborador");
-    expect(() => User.validations.role("unknown")).toThrow("Invalid role");
+    await expect(User.validRole("unknown")).rejects.toThrow("Invalid role");
   });
 
   beforeEach(() => jest.clearAllMocks());
@@ -67,12 +71,16 @@ describe("collaborator role", () => {
     const upload = jest.fn();
 
     const next = jest.fn(() => validWorkspaceSlug(request, response, upload));
-    await flexUserRoleValid([ROLES.colaborador])(request, response, next);
+    await flexCollaboratorDocumentsValid(request, response, next);
     await next.mock.results[0].value;
 
-    expect(Workspace.getWithUser).toHaveBeenCalledWith(user, {
-      slug: "assigned",
-    });
+    expect(Workspace.getWithUser).toHaveBeenCalledWith(
+      user,
+      {
+        slug: "assigned",
+      },
+      { includeDocuments: false }
+    );
     expect(upload).toHaveBeenCalledTimes(1);
 
     Workspace.getWithUser.mockResolvedValue(null);
@@ -80,7 +88,7 @@ describe("collaborator role", () => {
     const deniedNext = jest.fn(() =>
       validWorkspaceSlug(request, response, upload)
     );
-    await flexUserRoleValid([ROLES.colaborador])(request, response, deniedNext);
+    await flexCollaboratorDocumentsValid(request, response, deniedNext);
     await deniedNext.mock.results[0].value;
     expect(response.status).toHaveBeenCalledWith(404);
     expect(upload).toHaveBeenCalledTimes(1);

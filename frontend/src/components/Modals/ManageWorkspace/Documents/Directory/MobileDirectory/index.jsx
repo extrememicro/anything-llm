@@ -183,13 +183,15 @@ export default function MobileDirectory({
             <MoveToFolderIcon width={20} height={20} />
           </MobileActionIconButton>
         )}
-        <MobileActionIconButton
-          danger
-          label={t("chat_window.delete")}
-          onClick={onDelete}
-        >
-          <Trash size={20} />
-        </MobileActionIconButton>
+        {onDelete && (
+          <MobileActionIconButton
+            danger
+            label={t("chat_window.delete")}
+            onClick={onDelete}
+          >
+            <Trash size={20} />
+          </MobileActionIconButton>
+        )}
       </MobileActionBar>
 
       {onMoveToFolder && (

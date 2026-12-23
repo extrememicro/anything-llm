@@ -15,8 +15,9 @@ const {
 } = require("../utils/http");
 const { validatedRequest } = require("../utils/middleware/validatedRequest");
 const {
-  flexUserRoleValid,
   ROLES,
+  flexPermissionValid,
+  PERMISSIONS,
 } = require("../utils/middleware/multiUserProtected");
 const { Telemetry } = require("../models/telemetry");
 const { User } = require("../models/user");
@@ -37,6 +38,7 @@ const {
 } = require("../utils/browserExtension/interactiveAgent");
 const { AgentSkillWhitelist } = require("../models/agentSkillWhitelist");
 const { SlashCommandPresets } = require("../models/slashCommandsPresets");
+const { allowedAttachments } = require("./chat");
 
 /** Pages per message; enough for a comparison without flooding the context window. */
 const MAX_CONTEXT_PAGES = 5;
@@ -110,7 +112,10 @@ function browserExtensionEndpoints(app) {
 
   app.post(
     "/browser-extension/embed-content",
-    [validBrowserExtensionApiKey],
+    [
+      validBrowserExtensionApiKey,
+      flexPermissionValid(PERMISSIONS.documentsManage),
+    ],
     async (request, response) => {
       try {
         const { workspaceId, textContent, metadata } = reqBody(request);
@@ -157,7 +162,10 @@ function browserExtensionEndpoints(app) {
 
   app.post(
     "/browser-extension/upload-content",
-    [validBrowserExtensionApiKey],
+    [
+      validBrowserExtensionApiKey,
+      flexPermissionValid(PERMISSIONS.documentsManage),
+    ],
     async (request, response) => {
       try {
         const { textContent, metadata } = reqBody(request);
@@ -333,7 +341,11 @@ function browserExtensionEndpoints(app) {
           message,
           user,
           thread,
-          attachments: Array.isArray(attachments) ? attachments : [],
+          attachments: allowedAttachments(
+            response,
+            user,
+            Array.isArray(attachments) ? attachments : []
+          ),
           contextDocuments: pagesToContextDocuments(context),
           userSlashCommands: true,
           agentEventListener: listener,
@@ -456,7 +468,7 @@ function browserExtensionEndpoints(app) {
   // Internal endpoints for managing API keys
   app.get(
     "/browser-extension/api-keys",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.browserExtensionManage)],
     async (request, response) => {
       try {
         const user = await userFromSession(request, response);
@@ -476,7 +488,7 @@ function browserExtensionEndpoints(app) {
 
   app.post(
     "/browser-extension/api-keys/new",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.browserExtensionManage)],
     async (request, response) => {
       try {
         const user = await userFromSession(request, response);
@@ -496,7 +508,7 @@ function browserExtensionEndpoints(app) {
 
   app.delete(
     "/browser-extension/api-keys/:id",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.browserExtensionManage)],
     async (request, response) => {
       try {
         const { id } = request.params;
