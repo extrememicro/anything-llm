@@ -23,9 +23,12 @@ STAMP = "2026-01-01T00:00:00Z"
 MOCKS = '''
 function git() {
   case "$1 $2" in
+    'diff --quiet') [[ "$6" != "$CHANGED" ]] ;;
+    'show '*':.github/release_eligibility.py') echo 'trusted' ;;
     'fetch --no-tags') return 0 ;;
     'rev-parse --verify')
       case "$3" in
+        HEAD) echo "$MERGE_SHA" ;;
         refs/upstream/release*) echo "$FIXTURE_UPSTREAM" ;;
         refs/tags/*) [[ -n "$FIXTURE_TAG_SHA" ]] && echo "$FIXTURE_TAG_SHA" ;;
         *) return 99 ;;
@@ -41,6 +44,8 @@ function timeout() { shift; "$@"; }
 function sleep() { :; }
 function gh() {
   case "$*" in
+    *'/pulls?per_page=100') echo "$ASSOCIATIONS" ;;
+    *'/pulls/12') jq '.pull_request' "$GITHUB_EVENT_PATH" ;;
     *'releases/tags/v1.2.3') echo "$UPSTREAM_RELEASE" ;;
     *'/rule-suites/7?include_metadata=true') [[ "$GH_TOKEN" == rules ]] && echo "$SUITE_DETAIL" ;;
     *'/rule-suites -f'*)
@@ -97,19 +102,22 @@ class ReleaseWorkflow(unittest.TestCase):
         self.suite_requests = Path(temp.name) / "suite-requests"
         self.pr = {
             "number": 12, "merged": True, "merged_at": STAMP, "merge_commit_sha": MERGE,
-            "base": {"ref": "pyming"}, "head": {"repo": {"full_name": "extrememicro/anything-llm"},
+            "state": "closed", "base": {"ref": "pyming", "repo": {"full_name": "extrememicro/anything-llm"}}, "head": {"repo": {"full_name": "extrememicro/anything-llm"},
                                                "ref": "automation/upstream-v1.2.3", "sha": HEAD},
             "user": {"login": "github-actions[bot]", "type": "Bot"},
             "merged_by": {"login": "maintainer", "type": "User"},
         }
         self.env = dict(os.environ, GITHUB_EVENT_PATH=str(self.event_file), GITHUB_OUTPUT=str(self.output),
-                        WRITES=str(self.writes), APP_ID="123", APP_KEY="synthetic", GH_TOKEN="builtin",
+                        WRITES=str(self.writes), APP_ID="123", GH_TOKEN="builtin",
+                        GITHUB_SHA=MERGE, GITHUB_REF="refs/heads/pyming", GITHUB_REPOSITORY="extrememicro/anything-llm",
+                        BEFORE=FIRST, GITHUB_EVENT_NAME="push", RUNNER_TEMP=temp.name, CHANGED="",
                         RULESET_TOKEN="rules", MERGE_SHA=MERGE, HEAD_SHA=HEAD, PR="12", PYMING_TAG=TAG,
                         VERSION="1.2.3", UPSTREAM_TAG="v1.2.3", FIXTURE_FIRST=FIRST, FIRST_PARENT_EXIT="1",
                         FIXTURE_UPSTREAM=UPSTREAM, FIXTURE_TAG_SHA="", MANIFEST='{"version":"1.2.3"}',
                         CREATE_REF_EXIT="0", SUITE_REQUESTS=str(self.suite_requests), SUITE_TIMEOUTS="0",
                         SUITE_EMPTY_RESPONSES="0", SUITE_EXIT="0")
         self.fixture = {
+            "ASSOCIATIONS": [[self.pr]],
             "UPSTREAM_RELEASE": dict(STABLE, tag_name="v1.2.3"), "SUITES": [[SUITE]],
             "SUITE_DETAIL": suite_detail(),
             "CHECKS": [{"check_runs": [{"name": "build", "app": {"id": 15368}, "head_sha": HEAD,
@@ -131,14 +139,20 @@ class ReleaseWorkflow(unittest.TestCase):
             self.assertFalse(self.writes.exists())
 
     def test_yaml_shell_and_permission_boundaries(self):
-        self.assertEqual(WORKFLOW["on"], {"pull_request_target": {"types": ["closed"], "branches": ["pyming"]}})
+        self.assertEqual(WORKFLOW["on"], {"push": {"branches": ["pyming"]}, "workflow_dispatch": {}})
         self.assertEqual(WORKFLOW["permissions"], {})
-        self.assertEqual(VERIFY["permissions"], {"contents": "read", "checks": "read"})
+        self.assertEqual(VERIFY["permissions"], {"contents": "read", "checks": "read", "actions": "read", "pull-requests": "read"})
         self.assertEqual(CREATE["needs"], "verify-upstream-merge")
-        self.assertEqual(CREATE["if"], "needs.verify-upstream-merge.outputs.should_release == 'true'")
-        for job, permission in ((VERIFY, {"permission-administration": "read"}),
+        self.assertTrue(CREATE["if"].startswith("false && github.event_name == 'push' &&"))
+        self.assertIn("github.ref_protected", VERIFY["if"])
+        self.assertEqual(CREATE["permissions"], {})
+        self.assertIn("needs.verify-upstream-merge.outputs.should_release == 'true'", CREATE["if"])
+        for job, permission in ((VERIFY, {"permission-administration": "read", "permission-members": "read"}),
                                 (CREATE, {"permission-contents": "write"})):
+            self.assertEqual(job["environment"], "pyming-release-app")
             token = next(step for step in job["steps"] if "create-github-app-token" in step.get("uses", ""))
+            self.assertEqual(token["with"]["private-key"], "${{ secrets.PYMING_RELEASE_APP_ENV_PRIVATE_KEY }}")
+            self.assertEqual(token["with"]["repositories"], "anything-llm")
             self.assertEqual({k: v for k, v in token["with"].items() if k.startswith("permission-")}, permission)
             for step in job["steps"]:
                 if "run" in step:
@@ -148,7 +162,7 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_qualifying_human_merge_without_reviews(self):
         # No review evidence is supplied. The mock rejects any reviews API call.
         self.run_step(VERIFY["steps"][0])
-        self.assertIn(f"tag={TAG}\n", self.output.read_text())
+        self.assertIn(f"candidate=true\npr=12\nhead={HEAD}\n", self.output.read_text())
         self.run_step(VERIFY["steps"][-1])
         self.assertIn("should_release=true\n", self.output.read_text())
 
@@ -169,9 +183,40 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_missing_app_config(self):
-        for field in ("APP_KEY", "APP_ID"):
+        self.assertNotIn("PYMING_RELEASE_APP_PRIVATE_KEY", WORKFLOW_PATH.read_text())
+        self.assertNotIn("APP_KEY", VERIFY["steps"][0]["env"])
+        for field in ("APP_ID",):
             with self.subTest(field=field):
                 self.run_step(VERIFY["steps"][0], "Configure PYMING_RELEASE_APP_ID", **{field: ""})
+
+    def test_ordinary_merge_skips_all_app_steps(self):
+        self.pr["head"]["ref"] = "feature/ordinary"
+        self.run_step(VERIFY["steps"][0], APP_ID="")
+        self.assertFalse(self.output.exists())
+        for step in VERIFY["steps"][1:]:
+            self.assertEqual(step["if"], "steps.event.outputs.candidate == 'true'")
+
+    def test_integration_and_ambiguous_evidence(self):
+        self.pr["head"]["ref"] = "integration/upstream-v1.2.3"
+        self.pr["user"] = {"type": "User", "login": "author"}
+        self.run_step(VERIFY["steps"][0])
+        self.assertIn("candidate=true", self.output.read_text())
+        for pulls in ([[]], [[self.pr, self.pr]], [[dict(self.pr, merge_commit_sha=HEAD)]]):
+            self.fixture["ASSOCIATIONS"] = pulls
+            self.run_step(VERIFY["steps"][0], "Expected one exact associated PR")
+
+    def test_self_changes_block_before_app_access(self):
+        # A sparse checkout omits blobs that later steps need after credentials are dropped.
+        self.assertEqual(VERIFY["steps"][1]["with"],
+                         {"ref": "pyming", "fetch-depth": "0", "persist-credentials": "false"})
+        guard = VERIFY["steps"][2]
+        self.assertIn("create-github-app-token", VERIFY["steps"][3]["uses"])
+        self.assertIn(".github/workflows .github/release_eligibility.py", guard["run"])
+        for target in (HEAD, MERGE):
+            self.run_step(guard, "", CHANGED=target)
+        self.run_step(guard, "", BEFORE=HEAD)
+        self.run_step(guard)
+        self.assertEqual((self.output.parent / "eligibility.py").read_text(), "trusted\n")
 
     def test_invalid_version(self):
         self.pr["head"]["ref"] = "automation/upstream-v1.2.3-rc1"

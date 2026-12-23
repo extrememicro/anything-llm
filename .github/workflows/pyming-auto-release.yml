@@ -1,9 +1,9 @@
 name: Release verified upstream merge
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [pyming]
+  workflow_dispatch: {}
 
 permissions: {}
 
@@ -11,89 +11,131 @@ jobs:
   verify-upstream-merge:
     if: >-
       github.repository == 'extrememicro/anything-llm' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'pyming' &&
-      github.event.pull_request.head.repo.full_name == 'extrememicro/anything-llm' &&
-      github.event.pull_request.user.login == 'github-actions[bot]' &&
-      github.event.pull_request.user.type == 'Bot' &&
-      startsWith(github.event.pull_request.head.ref, 'automation/upstream-')
+      github.ref == 'refs/heads/pyming' && github.ref_protected &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !github.event.forced && !github.event.deleted))
+    environment: pyming-release-app
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
       checks: read
+      actions: read
+      pull-requests: read
     outputs:
-      merge_sha: ${{ steps.event.outputs.merge_sha }}
-      upstream_tag: ${{ steps.event.outputs.upstream_tag }}
-      tag: ${{ steps.event.outputs.tag }}
+      merge_sha: ${{ steps.candidate.outputs.merge_sha }}
+      upstream_tag: ${{ steps.candidate.outputs.upstream_tag }}
+      tag: ${{ steps.candidate.outputs.tag }}
       should_release: ${{ steps.verify.outputs.should_release }}
     steps:
       - name: Validate the event and App configuration
         id: event
         env:
           APP_ID: ${{ vars.PYMING_RELEASE_APP_ID }}
-          APP_KEY: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           export LC_ALL=C
 
-          # Actions expression string comparisons are case-insensitive. Check the exact event here.
-          jq -e '
-            .action == "closed" and .repository.full_name == "extrememicro/anything-llm" and
-            (.pull_request | .merged == true and .base.ref == "pyming" and
-              .head.repo.full_name == "extrememicro/anything-llm" and
-              .user.login == "github-actions[bot]" and .user.type == "Bot")
-          ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'Not a qualifying bot-authored upstream merge.'
+          [[ "$GITHUB_REPOSITORY" == extrememicro/anything-llm && "$GITHUB_REF" == refs/heads/pyming &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected a protected pyming commit.'
+          repo=repos/extrememicro/anything-llm
+          pr=$(gh api --paginate --slurp "$repo/commits/$GITHUB_SHA/pulls?per_page=100" |
+            jq -er --arg sha "$GITHUB_SHA" '
+              select(length > 0 and all(.[]; type == "array")) | add |
+              map(select(.merge_commit_sha == $sha and .base.ref == "pyming")) |
+              select(length == 1) | .[0].number | select(type == "number" and . > 0 and floor == .)') ||
+            fail 'Expected one exact associated PR.'
+          data=$(gh api "$repo/pulls/$pr")
+          jq -e --arg sha "$GITHUB_SHA" --argjson pr "$pr" '
+            .number == $pr and .merged == true and .state == "closed" and .merge_commit_sha == $sha and
+            .base.ref == "pyming" and .base.repo.full_name == "extrememicro/anything-llm" and
+            (.head.ref | type == "string" and length > 0 and (test("[[:cntrl:]]") | not))
+          ' <<< "$data" >/dev/null || fail 'Invalid merged PR evidence.'
+          branch=$(jq -er '.head.ref' <<< "$data")
+          case "$branch" in
+            integration/upstream-*|automation/upstream-*) ;;
+            *) echo 'Not an upstream proposal. Skipping.'; exit 0 ;;
+          esac
+          jq -e '.head.repo.full_name == "extrememicro/anything-llm" and
+             ((.user.login == "github-actions[bot]" and .user.type == "Bot" and (.head.ref | startswith("automation/"))) or
+             (.user.type == "User" and (.head.ref | startswith("integration/"))))' <<< "$data" >/dev/null ||
+            fail 'Not a qualifying bot-authored upstream merge or member integration.'
+          jq -e '.merged_by | .type == "User" and (.login | type == "string" and length > 0) and
+            .login != "github-actions[bot]"' <<< "$data" >/dev/null || fail 'The upstream PR must be merged by a human user.'
+          [[ "$branch" =~ ^(automation/upstream-v?|integration/upstream-v)([0-9]{1,6}\.){2}[0-9]{1,6}$ ]] ||
+            fail 'Invalid stable upstream branch name.'
+          head=$(jq -er '.head.sha' <<< "$data")
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid PR head.'
+          [[ "$APP_ID" =~ ^[1-9][0-9]*$ ]] || fail 'Configure PYMING_RELEASE_APP_ID.'
+          printf 'candidate=true\npr=%s\nhead=%s\n' "$pr" "$head" >> "$GITHUB_OUTPUT"
 
-          jq -e '
-            .pull_request.merged_by | .type == "User" and
-              (.login | type == "string" and length > 0) and .login != "github-actions[bot]"
-          ' "$GITHUB_EVENT_PATH" >/dev/null || fail 'The upstream PR must be merged by a human user.'
-
-          head_ref=$(jq -er '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
-          [[ "$head_ref" =~ ^automation/upstream-(v?([0-9]+\.[0-9]+\.[0-9]+))$ ]] || fail 'Invalid stable upstream branch name.'
-          upstream_tag=${BASH_REMATCH[1]}
-          version=${BASH_REMATCH[2]}
-          # Match the existing publishing workflow's supported tag lengths.
-          [[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || fail 'Version exceeds the container release tag length limit.'
-          merge_sha=$(jq -er '.pull_request.merge_commit_sha' "$GITHUB_EVENT_PATH")
-          head_sha=$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-          pr=$(jq -er '.pull_request.number' "$GITHUB_EVENT_PATH")
-          [[ "$merge_sha" =~ ^[0-9a-f]{40}$ && "$head_sha" =~ ^[0-9a-f]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]] || fail 'Missing or invalid merge SHA, head SHA, or PR number.'
-          [[ "$APP_ID" =~ ^[1-9][0-9]*$ && -n "$APP_KEY" ]] || fail 'Configure PYMING_RELEASE_APP_ID and PYMING_RELEASE_APP_PRIVATE_KEY before releasing.'
-          printf 'merge_sha=%s\nhead_sha=%s\npr=%s\nupstream_tag=%s\nversion=%s\ntag=pyming-v%s\n' \
-            "$merge_sha" "$head_sha" "$pr" "$upstream_tag" "$version" "$version" >> "$GITHUB_OUTPUT"
-
-      # Do not run any code from this checkout. Only inspect Git objects and read package JSON.
+      # Never run code from the worktree. The only code used is the validator extracted below from
+      # the protected first parent, which predates this PR. Do not use sparse-checkout here: it omits
+      # blobs that later steps read, and no credentials remain to fetch them.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.event.outputs.candidate == 'true'
         with:
           ref: pyming
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Mint read-only ruleset token
+      - name: Reject workflow or validator changes before requesting App access
+        if: steps.event.outputs.candidate == 'true'
+        env:
+          HEAD_SHA: ${{ steps.event.outputs.head }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]]
+          parents=$(git show --no-patch --format=%P "$GITHUB_SHA")
+          read -r base head extra <<< "$parents"
+          [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" == "$HEAD_SHA" && -z "$extra" ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$BEFORE" == "$base" ]]
+          for target in "$head" "$GITHUB_SHA"; do
+            git diff --quiet --no-ext-diff --no-textconv "$base" "$target" -- .github/workflows .github/release_eligibility.py
+          done
+          git show "$base:.github/release_eligibility.py" > "$RUNNER_TEMP/eligibility.py"
+
+      - name: Mint read-only ruleset and membership token
+        if: steps.event.outputs.candidate == 'true'
         id: ruleset-token
         uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
         with:
           app-id: ${{ vars.PYMING_RELEASE_APP_ID }}
-          private-key: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.PYMING_RELEASE_APP_ENV_PRIVATE_KEY }}
           owner: extrememicro
           repositories: anything-llm
           permission-administration: read
+          permission-members: read
+
+      - name: Validate active members, official history and exact PR build
+        if: steps.event.outputs.candidate == 'true'
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEMBERS_TOKEN: ${{ steps.ruleset-token.outputs.token }}
+          PR: ${{ steps.event.outputs.pr }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I "$RUNNER_TEMP/eligibility.py"
 
       - name: Verify the upstream release, merge, ruleset, and release availability
+        if: steps.event.outputs.candidate == 'true'
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           RULESET_TOKEN: ${{ steps.ruleset-token.outputs.token }}
-          MERGE_SHA: ${{ steps.event.outputs.merge_sha }}
-          HEAD_SHA: ${{ steps.event.outputs.head_sha }}
-          PR: ${{ steps.event.outputs.pr }}
-          UPSTREAM_TAG: ${{ steps.event.outputs.upstream_tag }}
-          VERSION: ${{ steps.event.outputs.version }}
-          PYMING_TAG: ${{ steps.event.outputs.tag }}
+          MERGE_SHA: ${{ steps.candidate.outputs.merge_sha }}
+          HEAD_SHA: ${{ steps.candidate.outputs.head_sha }}
+          PR: ${{ steps.candidate.outputs.pr }}
+          UPSTREAM_TAG: ${{ steps.candidate.outputs.upstream_tag }}
+          VERSION: ${{ steps.candidate.outputs.version }}
+          PYMING_TAG: ${{ steps.candidate.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -183,7 +225,12 @@ jobs:
 
   create-release:
     needs: verify-upstream-merge
-    if: needs.verify-upstream-merge.outputs.should_release == 'true'
+    # Hard hold. Activation requires a separate reviewed workflow change.
+    if: >-
+      false && github.event_name == 'push' && github.ref == 'refs/heads/pyming' &&
+      github.ref_protected && needs.verify-upstream-merge.outputs.should_release == 'true'
+    environment: pyming-release-app
+    permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -192,7 +239,7 @@ jobs:
         uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
         with:
           app-id: ${{ vars.PYMING_RELEASE_APP_ID }}
-          private-key: ${{ secrets.PYMING_RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.PYMING_RELEASE_APP_ENV_PRIVATE_KEY }}
           owner: extrememicro
           repositories: anything-llm
           permission-contents: write
