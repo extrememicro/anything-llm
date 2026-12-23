@@ -113,8 +113,6 @@ describe("collaborator workspace route authorization", () => {
     [systemEndpoints, "get", "/system/local-files"],
     [systemEndpoints, "get", "/system/local-files/search"],
     [systemEndpoints, "post", "/system/local-files/by-docpaths"],
-    [documentEndpoints, "post", "/document/create-folder"],
-    [documentEndpoints, "post", "/document/move-files"],
   ])(
     "allows collaborator on global document panel route %s %s",
     (registerEndpoints, method, path) => {
@@ -126,6 +124,51 @@ describe("collaborator workspace route authorization", () => {
       expect(registered).toBeDefined();
       expect(rolesFor(registered)).toEqual(
         expect.arrayContaining([ROLES.admin, ROLES.manager, ROLES.colaborador])
+      );
+    }
+  );
+
+  describe.each(["/document/create-folder", "/document/move-files"])(
+    "shared document organization POST %s",
+    (path) => {
+      const registered = route(
+        registeredRoutes(documentEndpoints),
+        "post",
+        path
+      );
+      const guard = registered.middleware.find((item) => item.allowedRoles);
+
+      test("allows exactly admin and manager in multi-user mode", () => {
+        expect(rolesFor(registered)).toEqual([ROLES.admin, ROLES.manager]);
+      });
+
+      test.each([
+        [ROLES.admin, true],
+        [ROLES.manager, true],
+        [ROLES.colaborador, false],
+        [ROLES.default, false],
+        [null, true],
+      ])(
+        "applies the role policy for %s (null is single-user)",
+        async (role, allowed) => {
+          const next = jest.fn();
+          const response = {
+            locals: {
+              multiUserMode: role !== null,
+              user: role ? { role } : null,
+            },
+            sendStatus: jest.fn().mockReturnThis(),
+            end: jest.fn(),
+          };
+          await guard({}, response, next);
+          if (allowed) {
+            expect(next).toHaveBeenCalledTimes(1);
+            expect(response.sendStatus).not.toHaveBeenCalled();
+          } else {
+            expect(next).not.toHaveBeenCalled();
+            expect(response.sendStatus).toHaveBeenCalledWith(401);
+          }
+        }
       );
     }
   );

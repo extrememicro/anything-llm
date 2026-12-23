@@ -737,6 +737,18 @@ async function searchDocuments(searchTerm = "") {
   return results;
 }
 
+function existingUploadFolder(folderName, basePath = documentsPath) {
+  try {
+    const target = path.join(basePath, normalizeFolderName(folderName));
+    return (
+      isWithin(basePath, target) &&
+      fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory() === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ensures a target folder exists under the documents storage path and moves
  * processed collector documents into it, updating each document's `location`
@@ -748,21 +760,28 @@ async function searchDocuments(searchTerm = "") {
  * @param {Array<{location: string, name: string}>} documents - documents returned by Collector.processDocument
  * @param {string} folderName - target folder name (e.g. "my-notes")
  * @param {string} basePath - base documents directory (overridable for testing)
+ * @param {boolean} options.allowCreate - whether to create a missing destination
  * @returns {string} the normalized folder name the documents were moved into
  * @throws {Error} if the folder name is empty, escapes basePath, or is nested
  */
 function moveProcessedDocsToFolder(
   documents = [],
   folderName = "",
-  basePath = documentsPath
+  basePath = documentsPath,
+  { allowCreate = true } = {}
 ) {
   const folder = normalizeFolderName(folderName);
 
   const targetFolderPath = path.join(basePath, folder);
   if (!isWithin(path.resolve(basePath), path.resolve(targetFolderPath)))
     throw new Error("Invalid folder name.");
-  if (!fs.existsSync(targetFolderPath))
+  if (!allowCreate) {
+    // The destination may have disappeared while the collector was running.
+    if (!existingUploadFolder(folderName, basePath))
+      throw new Error("Upload destination no longer exists.");
+  } else if (!fs.existsSync(targetFolderPath)) {
     fs.mkdirSync(targetFolderPath, { recursive: true });
+  }
 
   const sourceFolders = new Set();
   for (const doc of documents) {
@@ -1031,6 +1050,7 @@ module.exports = {
   generatedImageAttachments,
   chatHistoryAttachments,
   GENERATED_IMAGE_FILENAME_PATTERN,
+  existingUploadFolder,
   moveProcessedDocsToFolder,
   normalizeFolderName,
   isFolderFilePath,

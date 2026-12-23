@@ -104,12 +104,14 @@ export default function MobileDirectory({
               />
             )}
           </div>
-          <MobileActionIconButton
-            label={t("connectors.directory.new-folder")}
-            onClick={onNewFolder}
-          >
-            <FolderPlus size={20} />
-          </MobileActionIconButton>
+          {onNewFolder && (
+            <MobileActionIconButton
+              label={t("connectors.directory.new-folder")}
+              onClick={onNewFolder}
+            >
+              <FolderPlus size={20} />
+            </MobileActionIconButton>
+          )}
         </div>
       </div>
 
@@ -172,13 +174,15 @@ export default function MobileDirectory({
         <MobileActionButton disabled={!hasFiles} onClick={onMoveToWorkspace}>
           {t("connectors.directory.move-workspace")}
         </MobileActionButton>
-        <MobileActionIconButton
-          label={t("connectors.directory.move-to-folder")}
-          disabled={!hasFiles}
-          onClick={() => setShowFolderSheet(true)}
-        >
-          <MoveToFolderIcon width={20} height={20} />
-        </MobileActionIconButton>
+        {onMoveToFolder && (
+          <MobileActionIconButton
+            label={t("connectors.directory.move-to-folder")}
+            disabled={!hasFiles}
+            onClick={() => setShowFolderSheet(true)}
+          >
+            <MoveToFolderIcon width={20} height={20} />
+          </MobileActionIconButton>
+        )}
         <MobileActionIconButton
           danger
           label={t("chat_window.delete")}
@@ -188,23 +192,25 @@ export default function MobileDirectory({
         </MobileActionIconButton>
       </MobileActionBar>
 
-      <MobileSheet
-        open={showFolderSheet}
-        onClose={() => setShowFolderSheet(false)}
-        title={t("connectors.directory.move-to-folder")}
-      >
-        {folders.map((folder) => (
-          <MobileSheetOption
-            key={folder.name}
-            icon={FolderNotch}
-            label={folder.name}
-            onClick={() => {
-              setShowFolderSheet(false);
-              onMoveToFolder(folder);
-            }}
-          />
-        ))}
-      </MobileSheet>
+      {onMoveToFolder && (
+        <MobileSheet
+          open={showFolderSheet}
+          onClose={() => setShowFolderSheet(false)}
+          title={t("connectors.directory.move-to-folder")}
+        >
+          {folders.map((folder) => (
+            <MobileSheetOption
+              key={folder.name}
+              icon={FolderNotch}
+              label={folder.name}
+              onClick={() => {
+                setShowFolderSheet(false);
+                onMoveToFolder(folder);
+              }}
+            />
+          ))}
+        </MobileSheet>
+      )}
     </div>
   );
 }
