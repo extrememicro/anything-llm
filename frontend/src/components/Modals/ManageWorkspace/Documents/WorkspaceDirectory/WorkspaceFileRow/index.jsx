@@ -6,6 +6,8 @@ import {
 } from "@/utils/directories";
 import { ArrowUUpLeft, Eye, File, PushPin } from "@phosphor-icons/react";
 import Workspace from "@/models/workspace";
+import useUser from "@/hooks/useUser";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
 import usePinDocument from "../../hooks/usePinDocument";
 import useWatchDocument from "../../hooks/useWatchDocument";
 
@@ -153,13 +155,15 @@ const PinItemToWorkspace = memo(({ workspace, docPath, item }) => {
 });
 
 const WatchForChanges = memo(({ workspace, docPath, item }) => {
+  const { user } = useUser();
   const { watched, toggleWatch } = useWatchDocument({
     workspace,
     docPath,
     item,
   });
 
-  if (!item || !item.canWatch) return <div className="w-[16px] p-[2px] ml-2" />;
+  if (!item?.canWatch || !userCan(user, PERMISSIONS.documentsManage))
+    return <div className="w-[16px] p-[2px] ml-2" />;
 
   return (
     <div

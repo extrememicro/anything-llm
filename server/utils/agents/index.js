@@ -7,11 +7,19 @@ const { WorkspaceParsedFiles } = require("../../models/workspaceParsedFiles");
 const { User } = require("../../models/user");
 const { Workspace } = require("../../models/workspace");
 const { WorkspaceChats } = require("../../models/workspaceChats");
+const { WorkspaceChatSummary } = require("../../models/workspaceChatSummary");
+const {
+  afterSummary,
+  chatSummaryBlock,
+  historyChatLimit,
+} = require("../chats/compaction");
+const { fitAgentChatHistory } = require("./historyOverflow");
 const { safeJsonParse } = require("../http");
 const {
   USER_AGENT,
   WORKSPACE_AGENT,
   resolveAgentSkill,
+  skillToolsFromSettings,
 } = require("./defaults");
 const ImportedPlugin = require("./imported");
 const { AgentFlows } = require("../agentFlows");
@@ -86,8 +94,13 @@ class AgentHandler {
     return false;
   }
 
-  async #chatHistory(limit = 10) {
+  async #chatHistory() {
     try {
+      const summary = await WorkspaceChatSummary.latest({
+        workspace: { id: this.invocation.workspace_id },
+        thread: { id: this.invocation.thread_id },
+        user: { id: this.invocation.user_id },
+      });
       const rawHistory = (
         await WorkspaceChats.where(
           {
@@ -96,14 +109,32 @@ class AgentHandler {
             thread_id: this.invocation.thread_id || null,
             api_session_id: null,
             include: true,
+            ...afterSummary(summary),
           },
-          limit,
+          historyChatLimit(this.invocation.workspace),
           { id: "desc" }
         )
       ).reverse();
 
       const { chatHistoryAttachments } = require("../files");
       const agentHistory = [];
+      // The agent's system prompt is built without the conversation, so a
+      // compacted conversation reaches the agent as the opening exchange.
+      if (summary)
+        agentHistory.push(
+          {
+            from: USER_AGENT.name,
+            to: WORKSPACE_AGENT.name,
+            content: chatSummaryBlock(summary),
+            state: "success",
+          },
+          {
+            from: WORKSPACE_AGENT.name,
+            to: USER_AGENT.name,
+            content: "Understood. I will continue from this summary.",
+            state: "success",
+          }
+        );
       rawHistory.forEach((chatLog) => {
         const response = safeJsonParse(chatLog.response, {});
         // A prompt that never got a response is left out of the agent history -
@@ -131,6 +162,16 @@ class AgentHandler {
       this.log("Error loading chat history", e.message);
       return [];
     }
+  }
+
+  /**
+   * Reload the visible chat history so regenerated, edited, or deleted chats
+   * drop out, keeping the pending turn `aibitat.continue()` resumes.
+   */
+  async #reloadChatHistory() {
+    const pendingTurn = this.aibitat._chats.at(-1);
+    const history = await this.#chatHistory();
+    this.aibitat._chats = [...history, pendingTurn];
   }
 
   checkSetup() {
@@ -385,9 +426,9 @@ class AgentHandler {
       case "ppio":
         return process.env.PPIO_MODEL_PREF ?? "qwen/qwen2.5-32b-instruct";
       case "gemini":
-        return process.env.GEMINI_LLM_MODEL_PREF ?? "gemini-2.0-flash-lite";
+        return process.env.GEMINI_LLM_MODEL_PREF ?? "gemini-3.1-flash-lite";
       case "cometapi":
-        return process.env.COMETAPI_LLM_MODEL_PREF ?? "gpt-5-mini";
+        return process.env.COMETAPI_LLM_MODEL_PREF ?? "gpt-6.1-terra";
       case "foundry":
         return process.env.FOUNDRY_MODEL_PREF ?? null;
       case "giteeai":
@@ -759,8 +800,20 @@ class AgentHandler {
    */
   async #toggleAgentTool({ skill, enabled = true, serverName = null }) {
     if (!skill || !this.aibitat?.agents.has(WORKSPACE_AGENT.name)) return;
-    const { loadable, registered } = resolveAgentSkill(skill, { serverName });
     const agent = () => this.aibitat.agents.get(WORKSPACE_AGENT.name);
+
+    const tools = await skillToolsFromSettings(skill);
+    if (tools) {
+      for (const name of tools.unload) this.aibitat.removeFunction(name);
+      for (const entry of tools.load) {
+        if (!agent().functions.includes(entry)) agent().functions.push(entry);
+        await this.#attachPluginByName(entry, this.#args);
+      }
+      this.log(`Updated the tools of ${skill} mid-session.`);
+      return;
+    }
+
+    const { loadable, registered } = resolveAgentSkill(skill, { serverName });
 
     if (enabled) {
       for (const entry of loadable) {
@@ -923,7 +976,7 @@ class AgentHandler {
       model: this.model ?? "gpt-5.6-luna",
       temperature: this.invocation.workspace?.openAiTemp,
       reasoningEffort: await this.#reasoningEffortForRoute(),
-      chats: await this.#chatHistory(20),
+      chats: await this.#chatHistory(),
       handlerProps: {
         invocation: this.invocation,
         log: this.log,
@@ -938,6 +991,25 @@ class AgentHandler {
     // Register callback so the websocket plugin can toggle tools on/off for the
     // running agent mid-session.
     this.aibitat.toggleAgentTool = (payload) => this.#toggleAgentTool(payload);
+
+    // Register callback so the websocket plugin can reload history mid-session.
+    this.aibitat.reloadChatHistory = () => this.#reloadChatHistory();
+
+    // Register callback that compacts the conversation, or drops its oldest
+    // chats, when it no longer fits the model's context window.
+    this.aibitat.fitChatHistory = ({ messages, functions, turnStart }) =>
+      fitAgentChatHistory({
+        aibitat: this.aibitat,
+        messages,
+        functions,
+        turnStart,
+        conversation: {
+          workspace: this.invocation.workspace,
+          thread: { id: this.invocation.thread_id },
+          user: { id: this.invocation.user_id },
+        },
+        reloadChats: () => this.#reloadChatHistory(),
+      });
 
     // Register callback so the websocket plugin can apply the reasoning effort
     // the chat session sends with each message to the agent's next turn.

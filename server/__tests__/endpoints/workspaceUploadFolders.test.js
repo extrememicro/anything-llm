@@ -2,6 +2,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-upload-"));
+// Route registration imports pricing, which otherwise refreshes over HTTP.
+jest.mock("../../utils/helpers/modelPricing", () => ({}));
 process.env.STORAGE_DIR = storage;
 
 jest.mock("../../utils/collectorApi", () => ({ CollectorApi: jest.fn() }));
@@ -63,7 +65,12 @@ async function submit(role, folderName, filename = "report.txt") {
   };
   fs.writeFileSync(file.path, "staged");
   const response = {
-    locals: { multiUserMode: role !== null, user: role ? { role } : null },
+    locals: {
+      multiUserMode: role !== null,
+      user: role
+        ? { role, permissions: role === "uploader" ? ["documents.manage"] : [] }
+        : null,
+    },
     status: jest.fn().mockReturnThis(),
     json: jest.fn(),
   };
@@ -71,18 +78,21 @@ async function submit(role, folderName, filename = "report.txt") {
   return response;
 }
 
-test("rejects a missing collaborator destination before processing and clears the staged file", async () => {
-  const response = await submit(ROLES.colaborador, "Reports");
-  expect(response.status).toHaveBeenCalledWith(403);
-  expect(response.json).toHaveBeenCalledWith({
-    success: false,
-    error: "Choose an existing folder or upload files without a folder.",
-  });
-  expect(collector.online).not.toHaveBeenCalled();
-  expect(collector.processDocument).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(storage, "report.txt"))).toBe(false);
-  expect(fs.existsSync(target)).toBe(false);
-});
+test.each([ROLES.colaborador, "uploader"])(
+  "rejects a missing %s destination before processing and clears the staged file",
+  async (role) => {
+    const response = await submit(role, "Reports");
+    expect(response.status).toHaveBeenCalledWith(403);
+    expect(response.json).toHaveBeenCalledWith({
+      success: false,
+      error: "Choose an existing folder or upload files without a folder.",
+    });
+    expect(collector.online).not.toHaveBeenCalled();
+    expect(collector.processDocument).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(storage, "report.txt"))).toBe(false);
+    expect(fs.existsSync(target)).toBe(false);
+  }
+);
 
 test("keeps loose collaborator uploads in collector storage", async () => {
   const response = await submit(ROLES.colaborador);

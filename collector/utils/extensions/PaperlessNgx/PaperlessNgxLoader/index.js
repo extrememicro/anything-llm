@@ -1,5 +1,12 @@
 const { htmlToText } = require("html-to-text");
 const pdf = require("pdf-parse");
+const { TABLE_FORMATTERS, TABLE_SELECTORS } = require("../../../htmlTables");
+
+function documentTitle(doc) {
+  return (
+    doc.original_file_name || doc.title || `Paperless-ngx document ${doc.id}`
+  );
+}
 
 class PaperlessNgxLoader {
   maxConcurrentDownloads = 5;
@@ -192,6 +199,14 @@ class PaperlessNgxLoader {
           return htmlToText(await response.text(), {
             wordwrap: false,
             preserveNewlines: true,
+            formatters: TABLE_FORMATTERS,
+            selectors: [
+              ...TABLE_SELECTORS,
+              ...["h1", "h2", "h3", "h4", "h5", "h6"].map((selector) => ({
+                selector,
+                options: { uppercase: false },
+              })),
+            ],
           });
         default:
           // Returned verbatim so angle-bracketed text like `<john@example.com>`
@@ -221,7 +236,7 @@ class PaperlessNgxLoader {
       pageContent: doc.content || "",
       metadata: {
         id: doc.id,
-        title: doc.original_file_name,
+        title: documentTitle(doc),
         created: doc.created,
         modified: doc.modified,
         added: doc.added,

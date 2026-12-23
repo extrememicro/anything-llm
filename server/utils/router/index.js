@@ -360,21 +360,19 @@ class ModelRouterService {
     } = require("../../models/workspaceParsedFiles");
     const { TokenManager } = require("../helpers/tiktoken");
 
-    const messageLimit = workspace?.openAiHistory ?? 20;
-
-    const { rawHistory, chatHistory } = chatHistoryOverride
+    const { rawHistory, chatHistory, summary } = chatHistoryOverride
       ? chatHistoryOverride
       : await recentChatHistory({
           user,
           workspace,
           thread,
-          messageLimit,
           apiSessionId,
         });
 
     const systemPrompt = await chatPrompt(workspace, user, {
       prompt: message,
       rawHistory,
+      summary,
     });
 
     const pinnedDocs = await new DocumentManager({ workspace }).pinnedDocs();

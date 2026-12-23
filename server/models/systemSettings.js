@@ -49,6 +49,7 @@ const SystemSettings = {
     "agent_sql_connections",
     "default_agent_skills",
     "disabled_agent_skills",
+    "disabled_context_search_skills",
     "disabled_filesystem_skills",
     "disabled_create_files_skills",
     "disabled_gmail_skills",
@@ -64,7 +65,6 @@ const SystemSettings = {
     "feature_flags",
     "meta_page_title",
     "meta_page_favicon",
-    "memory_enabled",
     "memory_auto_extraction",
   ],
   supportedFields: [
@@ -78,6 +78,7 @@ const SystemSettings = {
     "agent_search_provider",
     "default_agent_skills",
     "disabled_agent_skills",
+    "disabled_context_search_skills",
     "disabled_filesystem_skills",
     "disabled_create_files_skills",
     "disabled_gmail_skills",
@@ -104,7 +105,6 @@ const SystemSettings = {
     "hub_api_key",
 
     // Memory/Personalization
-    "memory_enabled",
     "memory_auto_extraction",
   ],
   validations: {
@@ -195,27 +195,6 @@ const SystemSettings = {
         return JSON.stringify([]);
       }
     },
-    memory_enabled: async (update) => {
-      try {
-        const enabled = String(update) === "true";
-        const {
-          BackgroundService,
-        } = require("../utils/BackgroundWorkers/index.js");
-        const bgService = new BackgroundService();
-        const autoSetting = await SystemSettings.get({
-          label: "memory_auto_extraction",
-        });
-        const autoOn = !autoSetting || autoSetting.value === "true";
-        await bgService.syncMemoryJob(enabled && autoOn);
-        return String(enabled);
-      } catch (e) {
-        console.error(
-          `Failed to run validation function on memory_enabled`,
-          e.message
-        );
-        return String(update);
-      }
-    },
     memory_auto_extraction: async (update) => {
       try {
         const enabled = String(update) === "true";
@@ -223,8 +202,7 @@ const SystemSettings = {
           BackgroundService,
         } = require("../utils/BackgroundWorkers/index.js");
         const bgService = new BackgroundService();
-        const memoriesOn = await SystemSettings.memoriesEnabled();
-        await bgService.syncMemoryJob(memoriesOn && enabled);
+        await bgService.syncMemoryJob(enabled);
         return String(enabled);
       } catch (e) {
         console.error(
@@ -240,6 +218,15 @@ const SystemSettings = {
         return JSON.stringify(skills);
       } catch {
         console.error(`Could not validate disabled agent skills.`);
+        return JSON.stringify([]);
+      }
+    },
+    disabled_context_search_skills: (updates) => {
+      try {
+        const skills = updates.split(",").filter((skill) => !!skill);
+        return JSON.stringify(skills);
+      } catch {
+        console.error(`Could not validate disabled context search skills.`);
         return JSON.stringify([]);
       }
     },
@@ -478,8 +465,7 @@ const SystemSettings = {
       JWTSecret: !!process.env.JWT_SECRET,
       StorageDir: process.env.STORAGE_DIR,
       MultiUserMode: await this.isMultiUserMode(),
-      MemoryEnabled: await this.memoriesEnabled(),
-      MemoryAutoExtraction: await this.memoryAutoExtractionSetting(),
+      MemoryAutoExtraction: await this.autoMemoriesEnabled(),
       DisableTelemetry: process.env.DISABLE_TELEMETRY || "false",
 
       // --------------------------------------------------------
@@ -777,34 +763,13 @@ const SystemSettings = {
     }
   },
 
-  memoriesEnabled: async function () {
+  autoMemoriesEnabled: async function () {
     try {
-      const setting = await this.get({ label: "memory_enabled" });
+      const setting = await this.get({ label: "memory_auto_extraction" });
       return setting?.value === "true";
     } catch (error) {
       console.error(error.message);
       return false;
-    }
-  },
-
-  autoMemoriesEnabled: async function () {
-    try {
-      if (!(await this.memoriesEnabled())) return false;
-      const setting = await this.get({ label: "memory_auto_extraction" });
-      return !setting || setting.value === "true";
-    } catch (error) {
-      console.error(error.message);
-      return false;
-    }
-  },
-
-  memoryAutoExtractionSetting: async function () {
-    try {
-      const setting = await this.get({ label: "memory_auto_extraction" });
-      return !setting || setting.value === "true";
-    } catch (error) {
-      console.error(error.message);
-      return true;
     }
   },
 
@@ -862,11 +827,6 @@ const SystemSettings = {
       ChromaApiHeader: process.env.CHROMA_API_HEADER,
       ChromaApiKey: !!process.env.CHROMA_API_KEY,
 
-      // ChromaCloud DB Keys
-      ChromaCloudApiKey: !!process.env.CHROMACLOUD_API_KEY,
-      ChromaCloudTenant: process.env.CHROMACLOUD_TENANT,
-      ChromaCloudDatabase: process.env.CHROMACLOUD_DATABASE,
-
       // Weaviate DB Keys
       WeaviateEndpoint: process.env.WEAVIATE_ENDPOINT,
       WeaviateApiKey: !!process.env.WEAVIATE_API_KEY,
@@ -922,7 +882,7 @@ const SystemSettings = {
       // Gemini Keys
       GeminiLLMApiKey: !!process.env.GEMINI_API_KEY,
       GeminiLLMModelPref:
-        process.env.GEMINI_LLM_MODEL_PREF || "gemini-2.0-flash-lite",
+        process.env.GEMINI_LLM_MODEL_PREF || "gemini-3.1-flash-lite",
       GeminiSafetySetting:
         process.env.GEMINI_SAFETY_SETTING || "BLOCK_MEDIUM_AND_ABOVE",
 

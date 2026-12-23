@@ -50,7 +50,7 @@ class GeminiLLM {
     this.model =
       modelPreference ||
       process.env.GEMINI_LLM_MODEL_PREF ||
-      "gemini-2.0-flash-lite";
+      "gemini-3.1-flash-lite";
 
     const isExperimental = this.isExperimentalModel(this.model);
     this.openai = new OpenAIApi({
@@ -63,12 +63,6 @@ class GeminiLLM {
       fs.mkdirSync(cacheFolder, { recursive: true });
     this.cacheModelPath = path.resolve(cacheFolder, "models.json");
     this.cacheAtPath = path.resolve(cacheFolder, ".cached_at");
-
-    this.limits = {
-      history: this.promptWindowLimit() * 0.15,
-      system: this.promptWindowLimit() * 0.15,
-      user: this.promptWindowLimit() * 0.7,
-    };
 
     this.embedder = embedder ?? new NativeEmbedder();
     this.#log(
@@ -467,10 +461,9 @@ class GeminiLLM {
     return handleDefaultStreamResponseV2(response, stream, responseProps);
   }
 
-  async compressMessages(promptArgs = {}, rawHistory = []) {
-    const { messageArrayCompressor } = require("../../helpers/chat");
-    const messageArray = this.constructPrompt(promptArgs);
-    return await messageArrayCompressor(this, messageArray, rawHistory);
+  async compressMessages(promptArgs = {}) {
+    const { messageHistoryManager } = require("../../helpers/chat");
+    return messageHistoryManager(this, promptArgs);
   }
 
   // Simple wrapper for dynamic embedder & normalize interface for all LLM implementations

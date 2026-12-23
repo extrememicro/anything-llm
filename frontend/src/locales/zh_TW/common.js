@@ -110,6 +110,7 @@ const TRANSLATIONS = {
     "scheduled-jobs": "預約排定的工作",
     "model-router": "模型路由器",
     "image-generation": "圖像生成",
+    roles: "角色",
   },
   login: {
     "multi-user": {
@@ -196,11 +197,6 @@ const TRANSLATIONS = {
         title: "經紀人",
       },
     },
-    history: {
-      title: "對話紀錄",
-      "desc-start": "會納入回應短期記憶的過往對話訊息數量。",
-      recommend: "建議值為 20。",
-    },
     prompt: {
       title: "系統提示詞",
       description:
@@ -251,6 +247,18 @@ const TRANSLATIONS = {
       "回應已達到最大輸出token限制。請增加模型的最大輸出token數量，以便產生更長的回應。",
     no_response: "模型未能回應。",
     agent_session_exited: "你已結束代理程式工作階段。",
+    history_overflow: {
+      title: "上下文管理",
+      description: "當對話內容超出模型的上下文視窗時，系統如何處理。",
+      compact: {
+        title: "總結較早的訊息（建議）",
+        description: "較早的訊息會由摘要取代，與 /compact 的效果相同。",
+      },
+      prune: {
+        title: "捨棄最早的訊息",
+        description: "最早的訊息不會提供給模型，也不會產生總結。",
+      },
+    },
   },
   "vector-workspace": {
     identifier: "向量資料庫識別碼",
@@ -294,10 +302,24 @@ const TRANSLATIONS = {
       wait: "-- 正在等待模型 --",
     },
     skill: {
-      rag: {
-        title: "RAG 與長期記憶體",
+      contextSearch: {
+        title: "上下文搜尋",
         description:
-          "讓智慧代理人可運用本機文件回答問題，也能要求智慧代理人「記住」特定內容片段，以供長期記憶擷取。",
+          "讓智慧代理人搜尋已嵌入的文件和回憶，以協助回答問題，並在您要求時儲存新的回憶。",
+        skills: {
+          "search-documents": {
+            title: "已嵌入的文件",
+            description: "搜尋工作空間中已嵌入的文件",
+          },
+          "search-memories": {
+            title: "回憶",
+            description: "搜尋您的全球回憶和工作空間回憶",
+          },
+          "save-memory": {
+            title: "儲存回憶",
+            description: "當您要求智慧代理人記住某事時，儲存一則工作空間回憶",
+          },
+        },
       },
       view: {
         title: "檢視並摘要文件",
@@ -408,7 +430,7 @@ const TRANSLATIONS = {
       gmail: {
         title: "Gmail 連接器",
         description:
-          "讓您的代理能夠與 Gmail 互動：搜尋郵件、閱讀郵件討論、撰寫草稿、發送郵件，以及管理您的收件匣。請參閱相關文件。",
+          "讓您的代理能夠與 Gmail 互動：搜尋郵件、閱讀郵件討論、撰寫草稿、發送郵件，以及管理您的收件匣。請參閱<a>相關文件</a>。",
         multiUserWarning:
           "由於安全考量，Gmail 整合功能在多使用者模式下無法使用。請停用多使用者模式才能使用此功能。",
         configuration: "Gmail 設定",
@@ -695,6 +717,8 @@ const TRANSLATIONS = {
         title: "產生圖像",
         description:
           "讓代理能夠根據聊天內容生成圖片，或編輯與對話相關聯的圖片，並使用您已設定的圖片產生服務。",
+        noProvider:
+          "尚未設定圖像生成供應商，因此代理使用此技能時將會失敗。請先<a>設定供應商</a>。",
       },
     },
     mcp: {
@@ -781,6 +805,33 @@ const TRANSLATIONS = {
         placeholder: "正式環境整合",
         helper: "選填。請使用易於辨識的名稱，方便你之後識別這把金鑰。",
       },
+      editTitle: "編輯 API 金鑰權限範圍",
+      save: "儲存",
+      scope: {
+        label: "權限範圍",
+        helper: {
+          full: "可以存取並管理此執行個體上的所有內容。",
+          chat: "在工作區與討論串中聊天、建立新討論串，並查看聊天記錄。",
+          workspace:
+            "更新或刪除工作區及其已嵌入的文件與討論串。聊天需要「聊天」權限。",
+          documents:
+            "在共用文件庫中上傳、查看及整理文件。限定於特定工作區的金鑰只能上傳到這些工作區。",
+          openai:
+            "使用與 OpenAI 相容的端點，包括在金鑰的工作區中使用 Chat completions。",
+          embeds: "管理對話嵌入並查看其聊天記錄。",
+          mcp: "列出、啟動、停止及移除 MCP 伺服器，並啟用或停用其工具。新增或編輯伺服器需要「完整存取」。",
+          users: "管理使用者、邀請及工作區成員。無法建立或變更管理員。",
+          sso: "簽發可以任何使用者（包括管理員）身分登入的權杖。請將此金鑰視為完整存取金鑰。",
+        },
+      },
+      workspaces: {
+        label: "僅限特定工作區",
+        placeholder: "選擇工作區",
+        empty: "找不到工作區",
+        helper: "未限定時，金鑰的權限範圍適用於所有工作區。",
+        instanceWide:
+          "以下權限範圍作用於整個執行個體，不受所選工作區限制：{{scopes}}",
+      },
     },
     row: {
       copy: "複製 API 金鑰",
@@ -788,12 +839,27 @@ const TRANSLATIONS = {
       unnamed: "--",
       deleteConfirm:
         "確定要停用此 API 金鑰嗎？\n停用後將無法再使用。\n\n此操作無法復原。",
+      edit: "編輯權限範圍",
+      noScopes: "無權限範圍",
+      noWorkspaces: "無工作區",
     },
     table: {
       name: "名稱",
       key: "API 金鑰",
       by: "建立者",
       created: "建立時間",
+      scope: "權限範圍",
+    },
+    scopes: {
+      full: "完整存取",
+      chat: "聊天",
+      workspace: "工作區",
+      documents: "文件",
+      openai: "OpenAI 相容",
+      embeds: "對話嵌入",
+      mcp: "MCP 伺服器",
+      users: "使用者",
+      sso: "SSO",
     },
   },
   llm: {
@@ -887,6 +953,7 @@ const TRANSLATIONS = {
       message: "訊息",
       response: "回應",
       at: "傳送時間",
+      feedback: "回饋",
     },
   },
   event: {
@@ -1120,6 +1187,25 @@ const TRANSLATIONS = {
     },
   },
   chat_window: {
+    preset_compact_description: "總結此對話，以釋放其上下文視窗。",
+    compaction: {
+      compact_chat: "總結對話以釋放空間",
+      summarized: "對話已摘要",
+      tokens: "~{{tokens}} Token",
+      summarizing: "正在總結對話...",
+      summarizing_step: "正在總結對話（{{step}}/{{steps}}）...",
+      title: "對話摘要",
+      description: "上方的訊息仍會顯示，但模型會改用這份摘要，而不是這些訊息。",
+      chats_summarized: "已摘要的對話",
+      tokens_saved: "節省的 Token",
+      before: "之前",
+      after: "之後",
+      stopped: "已停止總結。您的對話未變更。",
+      failed: "無法總結此對話。",
+    },
+    loading_chat_history: "正在載入聊天記錄...",
+    loading_chat_recalling: "正在回顧我們的對話...",
+    loading_chat_remembering: "正在回想我們聊過的內容...",
     send_message: "傳送訊息",
     attach_file: "將檔案附加到這段對話",
     text_size: "調整文字大小。",
@@ -1242,16 +1328,10 @@ const TRANSLATIONS = {
     sub_skills: "細項技能",
     memories: {
       title: "回憶",
-      empty:
-        "目前還沒有相關的回憶。當您與聊天機器人互動後，相關的回憶就會逐漸產生。",
+      empty: "目前還沒有回憶。請讓智慧代理人記住某些內容，或",
       empty_cta: "創造新的回憶",
       tab_workspace: "工作空間",
       tab_global: "全球",
-      toggle: {
-        label: "啟用個人化功能",
-        description:
-          "讓您的助手能夠回憶關於您或這個工作空間的相關資訊，並在對話中使用這些資訊。",
-      },
       auto_extraction: {
         label: "自動回憶",
         description: "請讓您的助理自動在背景中建立記憶",
@@ -1291,6 +1371,21 @@ const TRANSLATIONS = {
       description: "您即將結束本次對話，這會阻止模型生成回應，而且無法恢復。",
       cancel: "取消",
       confirm: "繼續",
+    },
+    context_window: {
+      title: "上下文視窗",
+      usage: "{{used}} / {{window}} Token",
+      estimates: "Token 數量僅為估計值。",
+      parts: {
+        system: "系統提示詞",
+        tools: "工具定義",
+        chat: "聊天訊息",
+        files: "檔案與文件",
+        other: "其他（工具與搜尋結果、記憶）",
+      },
+      attached_files: "已附加檔案 ({{count}})",
+      tokens: "{{tokens}} Token",
+      no_files: "未附加任何檔案",
     },
   },
   profile_settings: {
@@ -1989,6 +2084,170 @@ const TRANSLATIONS = {
       heading: "正在生成您的圖片…",
       description: "這可能需要一些時間。當內容準備好後，它就會在這裡顯示出來。",
       aborted: "圖像生成已取消。",
+    },
+  },
+  roles: {
+    title: "角色",
+    description:
+      "每位使用者都有一個角色。內建角色無法變更。自訂角色可以在其使用者所加入的工作區中聊天，並擁有您選擇的權限。只有管理員可以管理角色。刪除自訂角色後，其使用者會回到預設角色。",
+    "new-role": "新增角色",
+    table: {
+      role: "角色",
+      permissions: "權限",
+      users: "使用者",
+    },
+    "built-in": "內建",
+    "chat-only": "僅限聊天。",
+    edit: "編輯",
+    delete: "刪除",
+    "delete-confirm": "確定要刪除角色 {{role}} 嗎？",
+    "delete-users-note":
+      "具有此角色的使用者：{{count}}。他們將成為預設使用者。",
+    "delete-irreversible": "此操作無法復原。",
+    deleted: "角色已刪除。",
+    builtin: {
+      admin: {
+        label: "管理員",
+        summary: "可以檢視並執行系統中的所有操作。",
+      },
+      manager: {
+        label: "經理",
+        summary:
+          "擁有所有工作區與使用者權限。無法變更 LLM、向量資料庫、嵌入器或其他連線。",
+      },
+      default: {
+        label: "預設",
+        summary: "只能在被加入的工作區中傳送聊天，並可附加檔案。",
+      },
+    },
+    modal: {
+      "create-title": "建立角色",
+      "edit-title": "編輯角色 {{role}}",
+      name: "角色名稱",
+      "name-placeholder": "文件上傳者",
+      permissions: "權限",
+      "permissions-hint":
+        "具有此角色的使用者一律可以在其所加入的工作區中聊天。請選擇他們還能做的其他事情。",
+      error: "錯誤：{{error}}",
+      cancel: "取消",
+      save: "儲存角色",
+      create: "建立角色",
+    },
+    hint: {
+      title: "權限",
+      chat: "可以在其所加入的工作區中傳送聊天。",
+      "no-providers": "無法變更 LLM、向量資料庫、嵌入器或其他連線。",
+    },
+    groups: {
+      workspace: {
+        title: "工作區與使用者",
+        description: "經理擁有以上全部權限。預設使用者只能在聊天中附加檔案。",
+      },
+      system: {
+        title: "系統管理",
+        description: "預設只有管理員擁有這些權限，請謹慎授予。",
+      },
+    },
+    permission: {
+      workspacesViewAll: {
+        title: "存取所有工作區",
+        description:
+          "無需加入即可開啟每個工作區。若沒有此權限，此角色只能存取使用者所屬的工作區，其其他工作區權限也只適用於該處。",
+      },
+      workspacesCreate: {
+        title: "建立工作區",
+        description: "建立新的工作區。建立者會成為成員。",
+      },
+      workspacesManage: {
+        title: "管理工作區設定",
+        description:
+          "變更工作區的設定與提示詞、重設其向量資料庫或刪除該工作區。",
+      },
+      workspacesMembers: {
+        title: "管理工作區成員",
+        description: "選擇哪些使用者屬於某個工作區。",
+      },
+      documentsAttach: {
+        title: "在聊天中附加檔案",
+        description:
+          "在聊天中附加檔案與圖片。這些內容僅供該聊天讀取，不會加入工作區的文件。預設使用者擁有此權限。",
+      },
+      documentsManage: {
+        title: "管理工作區文件",
+        description:
+          "將文件上傳並嵌入工作區的知識庫、移除文件，並使用資料連接器。文件庫為共用，因此此角色可以看到執行個體上所有已上傳的文件。",
+      },
+      usersManage: {
+        title: "管理使用者",
+        description:
+          "建立、編輯、停用及刪除使用者。他們只能指派權限不超過自身的角色，且不能操作管理員。",
+      },
+      invitesManage: {
+        title: "管理邀請",
+        description: "建立並停用邀請連結。",
+      },
+      chatsViewAll: {
+        title: "檢視所有聊天",
+        description: "檢視、匯出及刪除所有使用者的聊天。",
+      },
+      customizationManage: {
+        title: "自訂執行個體",
+        description: "變更執行個體的名稱、標誌、頁尾連結及其他外觀設定。",
+      },
+      browserExtensionManage: {
+        title: "使用瀏覽器擴充功能",
+        description: "建立並使用瀏覽器擴充功能 API 金鑰。",
+      },
+      localModelsManage: {
+        title: "管理內建模型",
+        description: "在內建 LLM 引擎啟用時，下載並移除其模型。",
+      },
+      aiProvidersManage: {
+        title: "管理 AI 供應商",
+        description:
+          "變更 LLM、向量資料庫、嵌入器、文字分割、圖像生成、語音與轉錄設定，以及模型路由器。",
+        warning:
+          "此設定會決定執行個體上每個聊天與文件的傳送位置，並會公開供應商設定。",
+      },
+      defaultSystemPromptManage: {
+        title: "管理預設系統提示",
+        description: "變更新工作區預設使用的系統提示。",
+      },
+      promptVariablesManage: {
+        title: "管理系統提示變數",
+        description: "建立、編輯及刪除系統提示變數。",
+      },
+      agentSkillsManage: {
+        title: "管理智慧代理人技能",
+        description:
+          "為執行個體開啟或關閉智慧代理人技能並進行設定，並管理代理人流程、MCP 伺服器與匯入的技能。",
+        warning:
+          "MCP 伺服器與匯入的技能會在伺服器上執行程式碼，因此接近管理員權限。",
+      },
+      communityHubManage: {
+        title: "使用 Community Hub",
+        description: "將執行個體連接至 Community Hub，並匯入或發布項目。",
+        warning: "匯入的智慧代理人技能會在伺服器上執行程式碼。",
+      },
+      embedsManage: {
+        title: "管理對話嵌入",
+        description:
+          "為任何工作區建立、編輯及刪除對話嵌入小工具，並檢視與匯出其對話。",
+      },
+      eventLogsManage: {
+        title: "檢視事件記錄",
+        description: "檢視並清除執行個體的事件記錄。",
+      },
+      apiKeysManage: {
+        title: "管理開發者 API 金鑰",
+        description: "建立並刪除開發者 API 金鑰。",
+        warning: "開發者 API 金鑰可以執行管理員能做的所有事，包括建立管理員。",
+      },
+      mobileManage: {
+        title: "管理 AnythingLLM Mobile",
+        description:
+          "配對及移除 AnythingLLM Mobile 裝置。已配對的裝置會以配對它的使用者身分運作。",
+      },
     },
   },
 };

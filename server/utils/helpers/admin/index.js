@@ -1,20 +1,60 @@
 const { User } = require("../../../models/user");
+const { Role } = require("../../../models/role");
+const { Workspace } = require("../../../models/workspace");
+const { safeJsonParse } = require("../../http");
 const { ROLES } = require("../../middleware/multiUserProtected");
+const { PERMISSIONS, permissionsFor, canGrant } = require("../../permissions");
+
+// A role's permission list does not include built-in document exceptions.
+// A custom role cannot grant manager-only organization rights. Collaborator
+// access requires document management rights in addition to user management.
+function canManageRole(currentUser, role) {
+  if (role === ROLES.admin) return false;
+  if (role === ROLES.manager) return currentUser.role === ROLES.manager;
+  return (
+    role !== ROLES.colaborador ||
+    permissionsFor(currentUser).includes(PERMISSIONS.documentsManage)
+  );
+}
 
 // When a user is updating or creating a user in multi-user, we need to check if they
 // are allowed to do this and that the new or existing user will be at or below their permission level.
-// the user executing this function should be an admin or manager.
-function validRoleSelection(currentUser = {}, newUserParams = {}) {
+// Non-admins must meet both the built-in restrictions and the permission check.
+async function validRoleSelection(currentUser = {}, newUserParams = {}) {
   if (!newUserParams.hasOwnProperty("role"))
     return { valid: true, error: null }; // not updating role, so skip.
   if (currentUser.role === ROLES.admin) return { valid: true, error: null };
-  if (currentUser.role === ROLES.manager) {
-    const validRoles = [ROLES.manager, ROLES.colaborador, ROLES.default];
-    if (!validRoles.includes(newUserParams.role))
-      return { valid: false, error: "Invalid role selection for user." };
-    return { valid: true, error: null };
+
+  const held = permissionsFor(currentUser);
+  if (!held.includes(PERMISSIONS.usersManage))
+    return { valid: false, error: "Invalid condition for caller." };
+
+  const wanted = canManageRole(currentUser, newUserParams.role)
+    ? await Role.permissionsOf(newUserParams.role)
+    : null;
+  if (wanted === null || !canGrant(held, wanted))
+    return { valid: false, error: "Invalid role selection for user." };
+  return { valid: true, error: null };
+}
+
+/**
+ * Whether a user could have created an invite: they can give its role and
+ * reach every workspace it adds its user to.
+ * @param {{id: number, role: string, permissions?: string[]}} currentUser
+ * @param {{role: string|null, workspaceIds: string|null}} invite - An invite record. `workspaceIds` is a JSON array.
+ * @returns {Promise<boolean>}
+ */
+async function canIssueInvite(currentUser, invite) {
+  if (currentUser.role === ROLES.admin) return true;
+  if (invite.role) {
+    const { valid } = await validRoleSelection(currentUser, {
+      role: invite.role,
+    });
+    if (!valid) return false;
   }
-  return { valid: false, error: "Invalid condition for caller." };
+  for (const id of safeJsonParse(invite.workspaceIds, []))
+    if (!(await Workspace.userCanReach(currentUser, id))) return false;
+  return true;
 }
 
 // Check to make sure with this update that includes a role change to an existing admin to a non-admin
@@ -37,20 +77,25 @@ async function canModifyAdmin(userToModify, updates) {
   return { valid: true, error: null };
 }
 
+// Admins can change any user. Anyone else who manages users can change a user who is
+// not an admin and holds no permission they do not hold themselves.
 function validCanModify(currentUser, existingUser) {
   if (currentUser.role === ROLES.admin) return { valid: true, error: null };
-  if (currentUser.role === ROLES.manager) {
-    const validRoles = [ROLES.manager, ROLES.colaborador, ROLES.default];
-    if (!validRoles.includes(existingUser.role))
-      return { valid: false, error: "Cannot perform that action on user." };
-    return { valid: true, error: null };
-  }
 
-  return { valid: false, error: "Invalid condition for caller." };
+  const held = permissionsFor(currentUser);
+  if (!held.includes(PERMISSIONS.usersManage))
+    return { valid: false, error: "Invalid condition for caller." };
+  if (
+    !canManageRole(currentUser, existingUser.role) ||
+    !canGrant(held, permissionsFor(existingUser))
+  )
+    return { valid: false, error: "Cannot perform that action on user." };
+  return { valid: true, error: null };
 }
 
 module.exports = {
   validCanModify,
   validRoleSelection,
   canModifyAdmin,
+  canIssueInvite,
 };

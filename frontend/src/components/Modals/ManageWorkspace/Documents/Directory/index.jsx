@@ -1,6 +1,7 @@
 import UploadFile from "../UploadFile";
 import useUser from "@/hooks/useUser";
-import { canManageWorkspace } from "@/utils/workspacePermissions";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
+import { canOrganizeSharedFolders } from "@/utils/workspacePermissions";
 import PreLoader from "@/components/Preloader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -72,7 +73,8 @@ export default function Directory({
 }) {
   const { t } = useTranslation();
   const { user } = useUser();
-  const canOrganizeSharedFiles = canManageWorkspace(user);
+  const canOrganizeSharedFiles = canOrganizeSharedFolders(user);
+  const canDeleteSharedFiles = userCan(user, PERMISSIONS.documentsManage);
   const [showFolderSelection, setShowFolderSelection] = useState(false);
   const [contextMenu, setContextMenu] = useState({
     visible: false,
@@ -390,7 +392,7 @@ export default function Directory({
           onSelectAll={selectAllVisible}
           onMoveToWorkspace={moveToWorkspace}
           onMoveToFolder={canOrganizeSharedFiles ? moveToFolder : undefined}
-          onDelete={deleteFiles}
+          onDelete={canDeleteSharedFiles ? deleteFiles : undefined}
           onNewFolder={canOrganizeSharedFiles ? openFolderModal : undefined}
         />
         <Modal
@@ -558,12 +560,14 @@ export default function Directory({
                         )}
                       </div>
                     )}
-                    <button
-                      onClick={deleteFiles}
-                      className="border-none text-sm font-semibold bg-white light:bg-[#E0F2FE] h-[32px] w-[32px] rounded-lg text-dark-text hover:bg-neutral-800/80 hover:text-white light:text-[#026AA2] light:hover:bg-[#026AA2] light:hover:text-white flex justify-center items-center"
-                    >
-                      <Trash size={18} weight="bold" />
-                    </button>
+                    {canDeleteSharedFiles && (
+                      <button
+                        onClick={deleteFiles}
+                        className="border-none text-sm font-semibold bg-white light:bg-[#E0F2FE] h-[32px] w-[32px] rounded-lg text-dark-text hover:bg-neutral-800/80 hover:text-white light:text-[#026AA2] light:hover:bg-[#026AA2] light:hover:text-white flex justify-center items-center"
+                      >
+                        <Trash size={18} weight="bold" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

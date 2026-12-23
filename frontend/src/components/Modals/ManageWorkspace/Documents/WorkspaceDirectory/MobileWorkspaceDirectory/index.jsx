@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUUpLeft, Eye, PushPin } from "@phosphor-icons/react";
 import PreLoader from "@/components/Preloader";
+import useUser from "@/hooks/useUser";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
 import EmbeddingFileRow from "@/components/EmbeddingFileRow";
 import MobileWorkspaceFileRow from "./MobileWorkspaceFileRow";
 import MobileSheet, { MobileSheetOption } from "../../MobileSheet";
@@ -27,6 +29,8 @@ export default function MobileWorkspaceDirectory({
   onSave,
 }) {
   const { t } = useTranslation();
+  const { user } = useUser();
+  const canWatchFiles = userCan(user, PERMISSIONS.documentsManage);
   const [actions, setActions] = useState(null);
   const [showActions, setShowActions] = useState(false);
   const selectedIds = Object.keys(selectedItems);
@@ -160,7 +164,7 @@ export default function MobileWorkspaceDirectory({
               }
               onClick={() => runAction(actions.togglePin)}
             />
-            {actions.item.canWatch && (
+            {canWatchFiles && actions.item.canWatch && (
               <MobileSheetOption
                 icon={Eye}
                 label={

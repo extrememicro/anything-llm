@@ -30,6 +30,9 @@ const { Telemetry } = require("../models/telemetry");
 const {
   flexUserRoleValid,
   ROLES,
+  flexPermissionValid,
+  flexCollaboratorDocumentsValid,
+  PERMISSIONS,
 } = require("../utils/middleware/multiUserProtected");
 const { EventLogs } = require("../models/eventLogs");
 const {
@@ -37,10 +40,13 @@ const {
 } = require("../models/workspacesSuggestedMessages");
 const { validWorkspaceSlug } = require("../utils/middleware/validWorkspace");
 const { convertToChatHistory } = require("../utils/helpers/chat/responses");
+const { withSummaryMarkers } = require("../utils/chats/compaction");
 const { CollectorApi } = require("../utils/collectorApi");
 const { getTTSProvider } = require("../utils/TextToSpeech");
+const { TTSAudioCache } = require("../utils/TextToSpeech/audioCache");
 const { getAudioFileInfo } = require("../utils/TextToSpeech/audioFormat");
 const { messageToSpeech } = require("../utils/TextToSpeech/messageToSpeech");
+const { streamTTSResponse } = require("../utils/TextToSpeech/streamResponse");
 const { WorkspaceThread } = require("../models/workspaceThread");
 
 const truncate = require("truncate");
@@ -54,11 +60,10 @@ const {
 
 function workspaceEndpoints(app) {
   if (!app) return;
-  const responseCache = new Map();
 
   app.post(
     "/workspace/new",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.workspacesCreate)],
     async (request, response) => {
       try {
         const user = await userFromSession(request, response);
@@ -94,7 +99,7 @@ function workspaceEndpoints(app) {
 
   app.post(
     "/workspace/:slug/update",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.workspacesManage)],
     async (request, response) => {
       try {
         const user = await userFromSession(request, response);
@@ -126,7 +131,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/upload",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+      flexCollaboratorDocumentsValid,
       validWorkspaceSlug,
       handleFileUpload,
     ],
@@ -221,11 +226,7 @@ function workspaceEndpoints(app) {
 
   app.post(
     "/workspace/:slug/upload-link",
-    [
-      validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
-      validWorkspaceSlug,
-    ],
+    [validatedRequest, flexCollaboratorDocumentsValid, validWorkspaceSlug],
     async (request, response) => {
       try {
         const Collector = new CollectorApi();
@@ -268,11 +269,7 @@ function workspaceEndpoints(app) {
 
   app.post(
     "/workspace/:slug/update-embeddings",
-    [
-      validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
-      validWorkspaceSlug,
-    ],
+    [validatedRequest, flexCollaboratorDocumentsValid, validWorkspaceSlug],
     async (request, response) => {
       try {
         const user = await userFromSession(request, response);
@@ -340,7 +337,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexPermissionValid(PERMISSIONS.workspacesManage),
       workspaceDeletionProtection,
     ],
     async (request, response) => {
@@ -385,7 +382,7 @@ function workspaceEndpoints(app) {
 
   app.delete(
     "/workspace/:slug/reset-vector-db",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [validatedRequest, flexPermissionValid(PERMISSIONS.workspacesManage)],
     async (request, response) => {
       try {
         const { slug = "" } = request.params;
@@ -448,10 +445,11 @@ function workspaceEndpoints(app) {
     async (request, response) => {
       try {
         const { slug } = request.params;
+        const includeDocuments = request.query.includeDocuments !== "false";
         const user = await userFromSession(request, response);
         const workspace = multiUserMode(response)
-          ? await Workspace.getWithUser(user, { slug })
-          : await Workspace.get({ slug });
+          ? await Workspace.getWithUser(user, { slug }, { includeDocuments })
+          : await Workspace.get({ slug }, { includeDocuments });
 
         response.status(200).json({ workspace });
       } catch (e) {
@@ -495,8 +493,12 @@ function workspaceEndpoints(app) {
         const { slug } = request.params;
         const user = await userFromSession(request, response);
         const workspace = multiUserMode(response)
-          ? await Workspace.getWithUser(user, { slug })
-          : await Workspace.get({ slug });
+          ? await Workspace.getWithUser(
+              user,
+              { slug },
+              { includeDocuments: false }
+            )
+          : await Workspace.get({ slug }, { includeDocuments: false });
 
         if (!workspace) {
           response.sendStatus(400).end();
@@ -506,7 +508,12 @@ function workspaceEndpoints(app) {
         const history = multiUserMode(response)
           ? await WorkspaceChats.forWorkspaceByUser(workspace.id, user.id)
           : await WorkspaceChats.forWorkspace(workspace.id);
-        response.status(200).json({ history: convertToChatHistory(history) });
+        response.status(200).json({
+          history: await withSummaryMarkers(convertToChatHistory(history), {
+            workspace,
+            user,
+          }),
+        });
       } catch (e) {
         console.error(e.message, e);
         response.sendStatus(500).end();
@@ -569,6 +576,7 @@ function workspaceEndpoints(app) {
         await WorkspaceChats.markThreadHistoryInvalidV2({
           workspaceId: workspace.id,
           thread_id: null,
+          api_session_id: null,
           user_id: user?.id,
           id: { gte: Number(startingId) },
         });
@@ -667,7 +675,11 @@ function workspaceEndpoints(app) {
 
   app.post(
     "/workspace/:slug/suggested-messages",
-    [validatedRequest, flexUserRoleValid([ROLES.admin, ROLES.manager])],
+    [
+      validatedRequest,
+      flexPermissionValid(PERMISSIONS.workspacesManage),
+      validWorkspaceSlug,
+    ],
     async (request, response) => {
       try {
         const { messages = [] } = reqBody(request);
@@ -702,11 +714,7 @@ function workspaceEndpoints(app) {
 
   app.post(
     "/workspace/:slug/update-pin",
-    [
-      validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
-      validWorkspaceSlug,
-    ],
+    [validatedRequest, flexCollaboratorDocumentsValid, validWorkspaceSlug],
     async (request, response) => {
       try {
         const { docPath, pinStatus = false } = reqBody(request);
@@ -735,7 +743,6 @@ function workspaceEndpoints(app) {
         const { chatId } = request.params;
         const workspace = response.locals.workspace;
         const user = await userFromSession(request, response);
-        const cacheKey = `${workspace.slug}:${chatId}`;
         const wsChat = await WorkspaceChats.get({
           id: Number(chatId),
           workspaceId: workspace.id,
@@ -743,31 +750,60 @@ function workspaceEndpoints(app) {
         });
 
         if (!wsChat) return response.sendStatus(404);
-        const cachedResponse = responseCache.get(cacheKey);
-        if (cachedResponse) {
-          response.writeHead(200, {
-            "Content-Type": cachedResponse.mime || "audio/mpeg",
-          });
-          response.end(cachedResponse.buffer);
-          return;
-        }
 
-        const text = messageToSpeech(
-          safeJsonParse(wsChat.response, null)?.text
-        );
+        const chatResponse = safeJsonParse(wsChat.response, null);
+        const text = messageToSpeech(chatResponse?.text);
         if (!text) return response.sendStatus(204).end();
 
         const TTSProvider = getTTSProvider();
-        const buffer = await TTSProvider.ttsBuffer(text);
-        if (buffer === null) return response.sendStatus(204).end();
+        const cacheKey = TTSAudioCache.key(TTSProvider, text);
+        let audio = TTSAudioCache.get(chatResponse.ttsAudio, cacheKey);
+        if (!audio) {
+          // Caching is best effort: the audio is still played when it cannot be saved.
+          const cacheAudio = (buffer) =>
+            TTSAudioCache.set(cacheKey, buffer)
+              .then(async (ttsAudio) => {
+                await WorkspaceChats.setTTSAudio(wsChat.id, ttsAudio);
+                return TTSAudioCache.get(ttsAudio, cacheKey);
+              })
+              .catch((e) => {
+                console.error("Error caching the TTS audio:", e.message);
+                return null;
+              });
 
-        const { mime } = getAudioFileInfo(buffer);
-        responseCache.set(cacheKey, { buffer, mime });
-        response.writeHead(200, {
-          "Content-Type": mime,
+          if (typeof TTSProvider.ttsStream === "function") {
+            const writer = TTSAudioCache.wavWriter(
+              cacheKey,
+              TTSProvider.sampleRate
+            );
+            const finished = await streamTTSResponse(
+              TTSProvider,
+              text,
+              response,
+              writer.write
+            );
+            if (!finished) return await writer.discard();
+            const ttsAudio = await writer.save();
+            if (ttsAudio) await WorkspaceChats.setTTSAudio(wsChat.id, ttsAudio);
+            return;
+          }
+
+          const buffer = await TTSProvider.ttsBuffer(text);
+          if (buffer === null) return response.sendStatus(204).end();
+          audio = await cacheAudio(buffer);
+          if (!audio) {
+            response.writeHead(200, {
+              "Content-Type": getAudioFileInfo(buffer).mime,
+            });
+            return response.end(buffer);
+          }
+        }
+
+        // Storage can sit under a dot folder, which sendFile rejects by default.
+        return response.sendFile(audio.filepath, {
+          dotfiles: "allow",
+          headers: { "Content-Type": audio.mime },
         });
-        response.end(buffer);
-        return;
       } catch (error) {
         console.error("Error processing the TTS request:", error);
         response.status(500).json({ message: "TTS could not be completed" });
@@ -826,6 +862,7 @@ function workspaceEndpoints(app) {
             response: JSON.stringify(chatResponse),
             user_id: user?.id,
             thread_id: newThread.id,
+            createdAt: chat.createdAt,
           };
         });
         await WorkspaceChats.bulkCreate(chatsData);
@@ -881,23 +918,13 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/upload-and-embed",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+      flexCollaboratorDocumentsValid,
       validWorkspaceSlug,
       handleFileUpload,
     ],
     async function (request, response) {
       try {
-        const { slug = null } = request.params;
-        const user = await userFromSession(request, response);
-        const currWorkspace = multiUserMode(response)
-          ? await Workspace.getWithUser(user, { slug })
-          : await Workspace.get({ slug });
-
-        if (!currWorkspace) {
-          response.sendStatus(400).end();
-          return;
-        }
-
+        const currWorkspace = response.locals.workspace;
         const Collector = new CollectorApi();
         const { originalname, filename: hotdirFilename } = request.file;
         const processingOnline = await Collector.online();
@@ -963,7 +990,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/remove-and-unembed",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
+      flexCollaboratorDocumentsValid,
       validWorkspaceSlug,
       handleFileUpload,
     ],
@@ -979,8 +1006,15 @@ function workspaceEndpoints(app) {
         if (!currWorkspace || !body.documentLocation)
           return response.sendStatus(400).end();
 
-        // Will delete the document from the entire system + wil unembed it.
-        await purgeDocument(body.documentLocation);
+        if (multiUserMode(response) && user?.role === ROLES.colaborador) {
+          await Document.removeDocuments(
+            currWorkspace,
+            [body.documentLocation],
+            user.id
+          );
+        } else {
+          await purgeDocument(body.documentLocation);
+        }
         response.status(200).end();
       } catch (e) {
         console.error(e.message, e);
@@ -993,7 +1027,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/prompt-history",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexPermissionValid(PERMISSIONS.workspacesManage),
       validWorkspaceSlug,
     ],
     async (_, response) => {
@@ -1014,7 +1048,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/prompt-history",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexPermissionValid(PERMISSIONS.workspacesManage),
       validWorkspaceSlug,
     ],
     async (_, response) => {
@@ -1035,7 +1069,7 @@ function workspaceEndpoints(app) {
     "/workspace/:slug/prompt-history/:id",
     [
       validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager]),
+      flexPermissionValid(PERMISSIONS.workspacesManage),
       validWorkspaceSlug,
     ],
     async (request, response) => {
@@ -1079,11 +1113,7 @@ function workspaceEndpoints(app) {
   // SSE endpoint for embedding progress
   app.get(
     "/workspace/:slug/embed-progress",
-    [
-      validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
-      validWorkspaceSlug,
-    ],
+    [validatedRequest, flexCollaboratorDocumentsValid, validWorkspaceSlug],
     async (request, response) => {
       try {
         const workspace = response.locals.workspace;
@@ -1110,11 +1140,7 @@ function workspaceEndpoints(app) {
 
   app.delete(
     "/workspace/:slug/embed-queue",
-    [
-      validatedRequest,
-      flexUserRoleValid([ROLES.admin, ROLES.manager, ROLES.colaborador]),
-      validWorkspaceSlug,
-    ],
+    [validatedRequest, flexCollaboratorDocumentsValid, validWorkspaceSlug],
     async (request, response) => {
       try {
         const workspace = response.locals.workspace;

@@ -6,17 +6,15 @@ import EditUserModal from "./EditUserModal";
 import showToast from "@/utils/toast";
 import { useModal } from "@/hooks/useModal";
 import Modal from "@/components/lib/Modal";
+import { permissionsFor } from "@/utils/permissions";
+import { canManageRole } from "@/utils/workspacePermissions";
 
-const ModMap = {
-  admin: ["admin", "manager", "colaborador", "default"],
-  manager: ["manager", "colaborador", "default"],
-  colaborador: [],
-  default: [],
-};
-
-export default function UserRow({ currUser, user }) {
+export default function UserRow({ currUser, user, roles = [] }) {
   const rowRef = useRef(null);
-  const canModify = ModMap[currUser?.role || "default"].includes(user.role);
+  const canModify = canManageRole(currUser, user.role, permissionsFor(user));
+  const roleLabel =
+    roles.find((role) => role.name === user.role)?.label ??
+    titleCase(user.role);
   const [suspended, setSuspended] = useState(user.suspended === 1);
   const { isOpen, openModal, closeModal } = useModal();
   const handleSuspend = async () => {
@@ -64,7 +62,7 @@ export default function UserRow({ currUser, user }) {
         <th scope="row" className="px-6 whitespace-nowrap">
           {user.username}
         </th>
-        <td className="px-6">{titleCase(user.role)}</td>
+        <td className="px-6">{roleLabel}</td>
         <td className="px-6">{moment(user.createdAt).format("lll")}</td>
         <td className="px-6 flex items-center gap-x-6 h-full mt-2">
           {canModify && (

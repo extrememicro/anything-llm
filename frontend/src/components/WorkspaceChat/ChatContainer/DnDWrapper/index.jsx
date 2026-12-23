@@ -4,7 +4,6 @@ import System from "@/models/system";
 import { useDropzone } from "react-dropzone";
 import DndIcon from "./dnd-icon.png";
 import Workspace from "@/models/workspace";
-import useUser from "@/hooks/useUser";
 import showToast from "@/utils/toast";
 import FileUploadWarningModal from "./FileUploadWarningModal";
 import EmbeddingProgressModal from "./EmbeddingProgressModal";
@@ -13,6 +12,9 @@ import {
   useEmbeddingProgress,
 } from "@/EmbeddingProgressContext";
 import pluralize from "pluralize";
+import useUser from "@/hooks/useUser";
+import { PERMISSIONS, userCan } from "@/utils/permissions";
+import { isCollaborator } from "@/utils/workspacePermissions";
 
 export const DndUploaderContext = createContext();
 export const REMOVE_ATTACHMENT_EVENT = "ATTACHMENT_REMOVE";
@@ -68,6 +70,7 @@ export function DnDFileUploaderProvider({
 
 function DnDFileUploader({ workspace, threadSlug, children }) {
   const { user } = useUser();
+  const canAttach = userCan(user, PERMISSIONS.documentsAttach);
   const mountedRef = useRef(true);
   const scopedEmbeddingRef = useRef(false);
   const [files, setFiles] = useState([]);
@@ -177,7 +180,7 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
    */
   async function handlePastedAttachment(event) {
     const { files = [], storageFilename = null } = event.detail;
-    if (!files.length) return;
+    if (!files.length || !canAttach) return;
     const newAccepted = [];
     for (const file of files) {
       if (file.type.startsWith("image/")) {
@@ -269,8 +272,8 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
       formData.append("file", attachment.file, attachment.file.name);
       formData.append("threadSlug", threadSlug || null);
       promises.push(
-        Workspace.parseFile(workspace.slug, formData).then(
-          async ({ response, data }) => {
+        Workspace.parseFile(workspace.slug, formData)
+          .then(async ({ response, data }) => {
             if (!response.ok) {
               const updates = {
                 status: "failed",
@@ -328,8 +331,17 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
                     : { ...prevFile, ...updates }
               )
             );
-          }
-        )
+          })
+          .catch((error) => {
+            // The request itself failed, e.g. the connection dropped.
+            setFiles((prev) =>
+              prev.map((prevFile) =>
+                prevFile.uid !== attachment.uid
+                  ? prevFile
+                  : { ...prevFile, status: "failed", error: error.message }
+              )
+            );
+          })
       );
     }
 
@@ -409,8 +421,10 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
       );
       window.dispatchEvent(new CustomEvent(ATTACHMENTS_PROCESSING_EVENT));
 
-      // Collaborators can embed their parsed files, but cannot use the queue
-      // endpoints or open the workspace embedding progress stream.
+      // Collaborators embed their own parsed files one by one because
+      // move-parsed-files needs documents.manage. This does not use the
+      // embedding queue or progress stream, which they can use from the
+      // workspace document modal.
       const results = new Map();
       for (const { attachment, parsedFileId } of pendingFiles) {
         if (!mountedRef.current) return;
@@ -421,7 +435,9 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
             parsedFileId
           );
           if (response.ok && data?.success === true) {
-            // Dismissing this chip must not call the privileged unembed API.
+            // With no document location, dismissing this chip keeps the file
+            // embedded. Collaborators can unembed it in the document modal,
+            // which only removes it from this workspace.
             results.set(attachment.uid, {
               status: "embedded",
               error: null,
@@ -461,7 +477,7 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
 
   const handleEmbed = async () => {
     if (!pendingFiles.length) return;
-    if (user?.role === "colaborador") return embedScopedParsedFiles();
+    if (isCollaborator(user)) return embedScopedParsedFiles();
 
     const { locations } = await Workspace.moveParsedFiles(
       workspace.slug,
@@ -597,9 +613,11 @@ function DnDFileUploader({ workspace, threadSlug, children }) {
 export default function DnDFileUploaderWrapper({ children }) {
   const { onDrop, ready, dragging, setDragging } =
     useContext(DndUploaderContext);
+  const { user } = useUser();
+  const canAttach = userCan(user, PERMISSIONS.documentsAttach);
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
-    disabled: !ready,
+    disabled: !ready || !canAttach,
     noClick: true,
     noKeyboard: true,
     onDragEnter: () => setDragging(true),
