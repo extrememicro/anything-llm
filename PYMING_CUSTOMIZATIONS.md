@@ -33,13 +33,33 @@ References: [Triggering workflows from a workflow](https://docs.github.com/en/ac
 
 ## Container releases
 
-PRs to `pyming` and pushes to `pyming` build and smoke-test the linux/amd64 image without publishing. After a maintainer merges an eligible upstream proposal with a merge commit, **Release verified upstream merge** checks the published stable upstream release, the exact commit and package versions, and the merge's passing `pyming merge-gate` rule suite. It confirms that a human user merged the PR and that GitHub Actions reported a successful `build` on the exact PR head. It does not require approving reviews. If any required proof is missing, failed, or bypassed, it stops without publishing.
+PRs to `pyming` and pushes to `pyming` build and smoke-test the linux/amd64 image without publishing. Each push to protected `pyming` starts **Release verified upstream merge**. Ordinary PR merges skip the release checks.
 
-A separate job reserves `pyming-vX.Y.Z` at the verified merge SHA and publishes a **non-prerelease GitHub Release** with a GitHub App token. The App token lets GitHub start **PYMING container** from the published release. The container workflow rebuilds, smoke-tests, and publishes to private GHCR. It does not deploy. A branch push, a tag push by itself, or a prerelease does not publish.
+An upstream proposal qualifies only if all of these are true:
+
+- `github-actions[bot]` opened it from `automation/upstream-<tag>`, or an active `extrememicro` member opened it from `integration/upstream-vX.Y.Z` in this repository.
+- An active `extrememicro` member merged it with a two-parent merge commit.
+- It introduces the exact published stable upstream release and no other upstream commits outside that release.
+- The package versions match, and the **PYMING container** `build` passed for the exact PR head.
+- The merge has one passing `pyming merge-gate` rule suite.
+- It does not change `.github/workflows/` or `.github/release_eligibility.py`. A proposal that changes them needs a manual release.
+
+The workflow does not require approving reviews. If any required proof is missing, failed, or bypassed, it stops without publishing.
+
+**Automatic publication is off.** The release job has a fixed `false` condition, so it cannot run. Turning it on requires a separate reviewed workflow change. Once enabled, that job reserves `pyming-vX.Y.Z` at the verified merge SHA and publishes a **non-prerelease GitHub Release** with a GitHub App token. The App token lets GitHub start **PYMING container** from the published release. The container workflow rebuilds, smoke-tests, and publishes to private GHCR. It does not deploy. A branch push, a tag push by itself, or a prerelease does not publish.
 
 ### Enable automatic releases
 
-Live activation remains pending until an administrator creates and installs the App and a maintainer verifies the first qualifying merge end to end. Install the dedicated GitHub App on `extrememicro/anything-llm` only, with exactly these repository permissions: `Administration: read`, `Contents: write`, and `Metadata: read` (granted by GitHub). Add the App ID as the repository Actions variable `PYMING_RELEASE_APP_ID`. Add the private key as the repository Actions secret `PYMING_RELEASE_APP_PRIVATE_KEY`. The verification job requests only Administration read from the App and uses `GITHUB_TOKEN` for Contents and Checks read. Only the release job requests Contents write from the App.
+Live activation remains pending. An administrator must set up the App and its environment, and a maintainer must verify a qualifying merge before publication is turned on.
+
+1. Install the dedicated GitHub App on `extrememicro/anything-llm` only. Grant exactly these repository permissions: `Administration: read`, `Contents: write`, and `Metadata: read` (granted by GitHub). Grant the organization permission `Members: read`.
+2. Create the environment `pyming-release-app`. Allow deployments only from the `pyming` branch.
+3. Add the App ID as the repository Actions variable `PYMING_RELEASE_APP_ID`.
+4. Add the private key as the secret `PYMING_RELEASE_APP_ENV_PRIVATE_KEY` in that environment only. The workflow does not read the old repository secret `PYMING_RELEASE_APP_PRIVATE_KEY`.
+
+The verification job requests only Administration read and Members read from the App. It uses `GITHUB_TOKEN` for Contents, Checks, Actions, and Pull requests read. Only the disabled release job requests Contents write from the App.
+
+To verify without publishing, run **Release verified upstream merge** manually on `pyming`. It checks only the current tip of `pyming`. If that tip is an ordinary merge, the run skips the checks and does not test the App key. A manual run can never publish.
 
 Before enabling the App and before later manual releases, verify these settings in GitHub. Do not proceed if a check fails:
 
