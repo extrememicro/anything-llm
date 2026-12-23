@@ -180,7 +180,9 @@ USER anythingllm
 # Since we are building from backend-build we just need to move built frontend into server/public
 FROM backend-build AS production-build
 WORKDIR /app
+COPY ./LICENSE /app/LICENSE
 COPY --chown=anythingllm:anythingllm --from=frontend-build /app/frontend/dist /app/server/public
+RUN node -e "const fs = require('node:fs'); require('node:assert/strict').deepEqual(fs.readFileSync('server/public/LICENSE.txt'), fs.readFileSync('LICENSE'))"
 
 # Setup the environment
 ENV NODE_ENV=production
