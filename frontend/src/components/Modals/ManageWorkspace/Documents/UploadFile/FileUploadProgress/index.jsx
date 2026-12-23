@@ -109,7 +109,7 @@ function FileUploadProgressComponent({
       <div
         className={`${
           isFadingOut ? "file-upload-fadeout" : "file-upload"
-        } h-14 px-2 py-2 flex items-center gap-x-4 rounded-lg bg-error/40 light:bg-error/30 light:border-solid light:border-error/40 border border-transparent`}
+        } min-h-14 px-2 py-2 flex items-center gap-x-4 rounded-lg bg-error/40 light:bg-error/30 light:border-solid light:border-error/40 border border-transparent`}
       >
         <div className="w-6 h-6 flex-shrink-0">
           <XCircle
@@ -119,7 +119,12 @@ function FileUploadProgressComponent({
         </div>
         <div className="flex flex-col">
           <p className="text-white light:text-red-600 text-xs font-semibold">
-            {truncate(relativePath || file.name, 30)}
+            {truncate(
+              folderName
+                ? `${folderName}/${relativePath || file.name}`
+                : file.name,
+              30
+            )}
           </p>
           <p className="text-red-100 light:text-red-600 text-xs font-medium">
             {error}

@@ -4,7 +4,12 @@ const {
   userFromSession,
   safeJsonParse,
 } = require("../utils/http");
-const { moveProcessedDocsToFolder } = require("../utils/files");
+const fs = require("fs");
+const {
+  documentsPath,
+  existingUploadFolder,
+  moveProcessedDocsToFolder,
+} = require("../utils/files");
 const { Workspace } = require("../models/workspace");
 const { Document } = require("../models/documents");
 const { DocumentVectors } = require("../models/vectors");
@@ -127,7 +132,6 @@ function workspaceEndpoints(app) {
     ],
     async function (request, response) {
       try {
-        const Collector = new CollectorApi();
         const { originalname, filename: hotdirFilename } = request.file;
 
         // Multipart field order matters: multer only exposes text fields on
@@ -136,6 +140,20 @@ function workspaceEndpoints(app) {
         const { folderName = null, metadata: _metadata = "{}" } =
           reqBody(request);
 
+        const allowCreate =
+          !multiUserMode(response) ||
+          [ROLES.admin, ROLES.manager].includes(response.locals.user?.role);
+        if (folderName && !allowCreate && !existingUploadFolder(folderName)) {
+          // Multer has already staged this file, but the collector won't run.
+          await fs.promises.rm(request.file.path, { force: true });
+          return response.status(403).json({
+            success: false,
+            error:
+              "Choose an existing folder or upload files without a folder.",
+          });
+        }
+
+        const Collector = new CollectorApi();
         const metadata =
           typeof _metadata === "string"
             ? safeJsonParse(_metadata, {})
@@ -166,7 +184,20 @@ function workspaceEndpoints(app) {
 
         // When the upload is part of a folder upload, move the processed
         // documents from their default location into the target folder.
-        if (!!folderName) moveProcessedDocsToFolder(documents, folderName);
+        if (folderName) {
+          try {
+            moveProcessedDocsToFolder(documents, folderName, documentsPath, {
+              allowCreate,
+            });
+          } catch (error) {
+            if (allowCreate || existingUploadFolder(folderName)) throw error;
+            return response.status(409).json({
+              success: false,
+              error:
+                "Folder unavailable. Check your documents before retrying.",
+            });
+          }
+        }
 
         Collector.log(
           `Document ${originalname} uploaded processed and successfully. It is now available in documents.`

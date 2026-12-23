@@ -1,4 +1,6 @@
 import UploadFile from "../UploadFile";
+import useUser from "@/hooks/useUser";
+import { canManageWorkspace } from "@/utils/workspacePermissions";
 import PreLoader from "@/components/Preloader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -69,6 +71,8 @@ export default function Directory({
   variant = "default",
 }) {
   const { t } = useTranslation();
+  const { user } = useUser();
+  const canOrganizeSharedFiles = canManageWorkspace(user);
   const [showFolderSelection, setShowFolderSelection] = useState(false);
   const [contextMenu, setContextMenu] = useState({
     visible: false,
@@ -385,11 +389,14 @@ export default function Directory({
           onSearch={handleSearch}
           onSelectAll={selectAllVisible}
           onMoveToWorkspace={moveToWorkspace}
-          onMoveToFolder={moveToFolder}
+          onMoveToFolder={canOrganizeSharedFiles ? moveToFolder : undefined}
           onDelete={deleteFiles}
-          onNewFolder={openFolderModal}
+          onNewFolder={canOrganizeSharedFiles ? openFolderModal : undefined}
         />
-        <Modal isOpen={isFolderModalOpen} onClose={closeFolderModal}>
+        <Modal
+          isOpen={canOrganizeSharedFiles && isFolderModalOpen}
+          onClose={closeFolderModal}
+        >
           <NewFolderModal
             closeModal={closeFolderModal}
             onCreated={handleFolderCreated}
@@ -427,19 +434,21 @@ export default function Directory({
                 />
               )}
             </div>
-            <button
-              className="border-none flex items-center gap-x-2 cursor-pointer px-[14px] py-[7px] -mr-[14px] rounded-lg hover:bg-theme-sidebar-subitem-hover z-20 relative"
-              onClick={openFolderModal}
-            >
-              <Plus
-                size={18}
-                weight="bold"
-                className="text-theme-text-primary light:text-[#0ba5ec]"
-              />
-              <div className="text-theme-text-primary light:text-[#0ba5ec] text-xs font-bold leading-[18px]">
-                {t("connectors.directory.new-folder")}
-              </div>
-            </button>
+            {canOrganizeSharedFiles && (
+              <button
+                className="border-none flex items-center gap-x-2 cursor-pointer px-[14px] py-[7px] -mr-[14px] rounded-lg hover:bg-theme-sidebar-subitem-hover z-20 relative"
+                onClick={openFolderModal}
+              >
+                <Plus
+                  size={18}
+                  weight="bold"
+                  className="text-theme-text-primary light:text-[#0ba5ec]"
+                />
+                <div className="text-theme-text-primary light:text-[#0ba5ec] text-xs font-bold leading-[18px]">
+                  {t("connectors.directory.new-folder")}
+                </div>
+              </button>
+            )}
           </div>
 
           {/* Focusable so shortcuts apply to the last-clicked panel. */}
@@ -530,23 +539,25 @@ export default function Directory({
                     >
                       {t("connectors.directory.move-workspace")}
                     </button>
-                    <div className="relative">
-                      <button
-                        onClick={() =>
-                          setShowFolderSelection(!showFolderSelection)
-                        }
-                        className="border-none text-sm font-semibold bg-white light:bg-[#E0F2FE] h-[32px] w-[32px] rounded-lg text-dark-text hover:bg-neutral-800/80 hover:text-white light:text-[#026AA2] light:hover:bg-[#026AA2] light:hover:text-white flex justify-center items-center group"
-                      >
-                        <MoveToFolderIcon className="text-dark-text light:text-[#026AA2] group-hover:text-white" />
-                      </button>
-                      {showFolderSelection && (
-                        <FolderSelectionPopup
-                          folders={folders}
-                          onSelect={moveToFolder}
-                          onClose={() => setShowFolderSelection(false)}
-                        />
-                      )}
-                    </div>
+                    {canOrganizeSharedFiles && (
+                      <div className="relative">
+                        <button
+                          onClick={() =>
+                            setShowFolderSelection(!showFolderSelection)
+                          }
+                          className="border-none text-sm font-semibold bg-white light:bg-[#E0F2FE] h-[32px] w-[32px] rounded-lg text-dark-text hover:bg-neutral-800/80 hover:text-white light:text-[#026AA2] light:hover:bg-[#026AA2] light:hover:text-white flex justify-center items-center group"
+                        >
+                          <MoveToFolderIcon className="text-dark-text light:text-[#026AA2] group-hover:text-white" />
+                        </button>
+                        {showFolderSelection && (
+                          <FolderSelectionPopup
+                            folders={folders}
+                            onSelect={moveToFolder}
+                            onClose={() => setShowFolderSelection(false)}
+                          />
+                        )}
+                      </div>
+                    )}
                     <button
                       onClick={deleteFiles}
                       className="border-none text-sm font-semibold bg-white light:bg-[#E0F2FE] h-[32px] w-[32px] rounded-lg text-dark-text hover:bg-neutral-800/80 hover:text-white light:text-[#026AA2] light:hover:bg-[#026AA2] light:hover:text-white flex justify-center items-center"
@@ -565,7 +576,11 @@ export default function Directory({
             onLinkScraped={syncAfterUpload}
           />
         </div>
-        <Modal isOpen={isFolderModalOpen} onClose={closeFolderModal} noPortal>
+        <Modal
+          isOpen={canOrganizeSharedFiles && isFolderModalOpen}
+          onClose={closeFolderModal}
+          noPortal
+        >
           <NewFolderModal
             closeModal={closeFolderModal}
             onCreated={handleFolderCreated}
