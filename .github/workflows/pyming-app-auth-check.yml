@@ -1,0 +1,89 @@
+name: Check release App authentication
+
+# Manual, read-only check of the release App key. It never checks out code, publishes or deploys.
+# A skipped run is not a pass. Only a successful run proves authentication.
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  check-app-auth:
+    if: >-
+      github.repository == 'extrememicro/anything-llm' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/pyming' && github.ref_protected
+    # Use the environment's branch rules and secret without creating a deployment.
+    environment:
+      name: pyming-release-app
+      deployment: false
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate the protected ref and human actor before requesting App access
+        env:
+          APP_ID: ${{ vars.PYMING_RELEASE_APP_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          export LC_ALL=C
+
+          # Actions expression string comparisons are case-insensitive. Check exact values here.
+          [[ "$GITHUB_REPOSITORY" == extrememicro/anything-llm && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$GITHUB_REF" == refs/heads/pyming && "$GITHUB_REF_PROTECTED" == true &&
+             "$GITHUB_WORKFLOW_REF" == extrememicro/anything-llm/.github/workflows/pyming-app-auth-check.yml@refs/heads/pyming ]] ||
+            fail 'Expected a manual run of this workflow on protected pyming.'
+          [[ "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ ]] || fail 'Missing repository ID.'
+          # A rerun by someone else keeps the original actor. Reject it.
+          [[ "$GITHUB_ACTOR" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$GITHUB_ACTOR_ID" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_ACTOR" ]] || fail 'Expected one human dispatch actor.'
+          jq -e --arg login "$GITHUB_ACTOR" --argjson id "$GITHUB_ACTOR_ID" '
+            .sender | .type == "User" and .login == $login and .id == $id
+          ' "$GITHUB_EVENT_PATH" >/dev/null 2>&1 || fail 'The dispatch actor is not a confirmed human user.'
+          [[ "$APP_ID" =~ ^[1-9][0-9]*$ ]] || fail 'Configure PYMING_RELEASE_APP_ID.'
+
+      # The key must belong to this App ID, or GitHub refuses to issue a token.
+      - name: Mint read-only membership token
+        id: app-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ vars.PYMING_RELEASE_APP_ID }}
+          private-key: ${{ secrets.PYMING_RELEASE_APP_ENV_PRIVATE_KEY }}
+          owner: extrememicro
+          repositories: anything-llm
+          permission-members: read
+          permission-metadata: read
+
+      - name: Verify the App installation and active membership
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          # An empty GH_TOKEN would let gh look for other credentials.
+          [[ -n "$GH_TOKEN" ]] || fail 'No App token was issued.'
+          unset GITHUB_TOKEN GH_HOST GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_DEBUG DEBUG
+          work=$(mktemp -d /tmp/app-auth.XXXXXX)
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          export PATH=/usr/bin:/bin HOME="$work" GH_CONFIG_DIR="$work" GH_PROMPT_DISABLED=1
+
+          # Never print responses or tool errors. Report only which check failed.
+          repositories=$(timeout 30s gh api --hostname github.com --method GET \
+            'installation/repositories?per_page=100' 2>/dev/null) ||
+            fail 'The App token could not read its installation.'
+          jq -e --argjson id "$GITHUB_REPOSITORY_ID" '
+            .total_count == 1 and (.repositories | length == 1) and
+            (.repositories[0] | .id == $id and .full_name == "extrememicro/anything-llm")
+          ' <<< "$repositories" >/dev/null 2>&1 || fail 'The App token is not limited to this repository.'
+
+          membership=$(timeout 30s gh api --hostname github.com --method GET \
+            "orgs/extrememicro/memberships/$GITHUB_ACTOR" 2>/dev/null) ||
+            fail 'The App token could not read the actor membership.'
+          jq -e --arg login "$GITHUB_ACTOR" --argjson id "$GITHUB_ACTOR_ID" '
+            .state == "active" and .organization.login == "extrememicro" and
+            (.user | .type == "User" and .login == $login and .id == $id)
+          ' <<< "$membership" >/dev/null 2>&1 || fail 'The dispatch actor is not a confirmed active member.'
+          echo 'The release App authenticated and confirmed the active membership of the dispatch actor.'
